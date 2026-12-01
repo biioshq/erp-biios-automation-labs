@@ -21,7 +21,7 @@ const fileSchema = new Schema(
     entity: {
       type: {
         type: String,
-        enum: ["expense", "income", "task", "project", "movement", "item", "invoice", "fixed_asset", "liability", "capital", "investment", "bank_statement"],
+        enum: ["expense", "income", "task", "project", "movement", "item", "invoice", "fixed_asset", "liability", "capital", "investment", "bank_statement", "candidate"],
       },
       id: { type: Schema.Types.ObjectId },
     },

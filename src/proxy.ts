@@ -1,7 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
 
-const PUBLIC_PATHS = ["/sign-in", "/sign-up", "/api/health", "/api/cron", "/manifest.webmanifest"];
+/**
+ * "/careers" and "/api/careers" are the public job application pages and their form endpoint
+ * (applicants have no account). Everything under them must stay safe to call without a session.
+ */
+const PUBLIC_PATHS = ["/sign-in", "/sign-up", "/api/health", "/api/cron", "/manifest.webmanifest", "/careers", "/api/careers"];
 
 /**
  * A fast, optimistic check: no session cookie means no access. The real

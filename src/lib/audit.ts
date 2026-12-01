@@ -21,6 +21,11 @@ export const AUDIT_ACTIONS = options([
   { value: "cancelled", label: "Cancelled" },
   { value: "restored", label: "Restored" },
   { value: "rule_changed", label: "Rule changed" },
+  { value: "applied", label: "Applied" },
+  { value: "status_changed", label: "Status changed" },
+  { value: "archived", label: "Archived" },
+  { value: "anonymised", label: "Anonymised" },
+  { value: "exported", label: "Exported" },
 ]);
 export type AuditAction = (typeof AUDIT_ACTIONS)[number]["value"];
 
@@ -31,6 +36,7 @@ export const AUDIT_SOURCES = options([
   { value: "drive", label: "Google Drive" },
   { value: "recurring", label: "Recurring schedule" },
   { value: "system", label: "System" },
+  { value: "careers_form", label: "Application form" },
 ]);
 export type AuditSource = (typeof AUDIT_SOURCES)[number]["value"];
 
@@ -43,6 +49,9 @@ export const AUDIT_ENTITY_TYPES = options([
   { value: "account_transfer", label: "Transfer" },
   { value: "bank_party_rule", label: "Remembered party" },
   { value: "expense_category", label: "Expense category" },
+  { value: "candidate", label: "Candidate" },
+  { value: "job_opening", label: "Job opening" },
+  { value: "candidate_list", label: "Candidate list" },
 ]);
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number]["value"];
 
@@ -53,7 +62,21 @@ export function auditLabel(list: readonly { value: string; label: string }[], va
 }
 
 /** How a changed field is shown: its name and how to read its value. */
-export type AuditFieldKind = "text" | "invoice" | "money" | "date" | "bool" | "category" | "incomeCategory" | "project" | "account" | "stage" | "method" | "department";
+export type AuditFieldKind =
+  | "text"
+  | "invoice"
+  | "money"
+  | "date"
+  | "bool"
+  | "category"
+  | "incomeCategory"
+  | "project"
+  | "account"
+  | "stage"
+  | "method"
+  | "department"
+  | "candidateStatus"
+  | "availability";
 
 export const AUDIT_FIELDS: Record<string, { label: string; kind: AuditFieldKind }> = {
   number: { label: "Number", kind: "text" },
@@ -95,6 +118,17 @@ export const AUDIT_FIELDS: Record<string, { label: string; kind: AuditFieldKind 
   hidden: { label: "Hidden", kind: "bool" },
   nature: { label: "Type", kind: "text" },
   party: { label: "Stands for", kind: "text" },
+  // Recruitment. Personal details (name, email, phone, location, links) are never stored here, only
+  // named in the entry's note, so anonymising a candidate leaves no personal data in the trail.
+  candidateStatus: { label: "Status", kind: "candidateStatus" },
+  availability: { label: "Availability", kind: "availability" },
+  expectedJoiningDate: { label: "Expected joining", kind: "date" },
+  noticePeriod: { label: "Notice period", kind: "text" },
+  position: { label: "Position", kind: "text" },
+  title: { label: "Title", kind: "text" },
+  employmentType: { label: "Type", kind: "text" },
+  futureConsideration: { label: "Consent for future openings", kind: "bool" },
+  interviewAt: { label: "Interview", kind: "text" },
 };
 
 /** One changed field as the viewer shows it, already formatted on the server. */

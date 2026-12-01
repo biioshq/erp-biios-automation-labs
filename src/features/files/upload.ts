@@ -7,7 +7,7 @@ export type UploadMeta = {
   kind: "receipt" | "document" | "attachment" | "photo";
   documentType?: string;
   projectId?: string;
-  entityType?: "expense" | "income" | "task" | "project" | "movement";
+  entityType?: "expense" | "income" | "task" | "project" | "movement" | "candidate";
   entityId?: string;
 };
 

@@ -15,7 +15,9 @@ type Sequence =
   | "asset"
   | "liability"
   | "capital"
-  | "scenario";
+  | "scenario"
+  | "candidate"
+  | "job_opening";
 
 const FORMATS: Record<Sequence, { prefix: string; pad: number; yearly: boolean }> = {
   expense: { prefix: "EXP", pad: 5, yearly: true },
@@ -29,6 +31,8 @@ const FORMATS: Record<Sequence, { prefix: string; pad: number; yearly: boolean }
   liability: { prefix: "LIA", pad: 4, yearly: false },
   capital: { prefix: "CAP", pad: 5, yearly: true },
   scenario: { prefix: "SCN", pad: 4, yearly: false },
+  candidate: { prefix: "CAND", pad: 4, yearly: false },
+  job_opening: { prefix: "JOB", pad: 4, yearly: false },
 };
 
 /**

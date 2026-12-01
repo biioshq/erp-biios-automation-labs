@@ -28,6 +28,8 @@ import "server-only";
  * HR: attendance (one mark per employee per day) >── employees, hrHolidays, hrSettings (attendance rules),
  *   payrollAdjustments (bonus / deduction per person per month), payrollRuns (finalised months). None of these
  *   post to Expenses: salary expenses still come from the salary schedules in recurringExpenses.
+ * Recruitment: jobOpenings ─< candidateApplications >── candidates (permanent profiles) ─< files (CVs);
+ *   publicRateBuckets (rate limits of the public application form, expire on their own)
  *
  * Money is stored in rupees as numbers rounded to paise (see round2).
  * Project spend, budget usage and inventory value are always computed from
@@ -69,3 +71,13 @@ export { HrSettings, type HrSettingsDoc } from "./hr-settings";
 export { PayrollAdjustment, type PayrollAdjustmentDoc, PayrollRun, type PayrollRunDoc } from "./payroll";
 export { CompanyProfile, type CompanyProfileDoc } from "./company-profile";
 export { AuditLog, type AuditLogDoc } from "./audit-log";
+export {
+  JobOpening,
+  type JobOpeningDoc,
+  Candidate,
+  type CandidateDoc,
+  CandidateApplication,
+  type CandidateApplicationDoc,
+  PublicRateBucket,
+  type PublicRateBucketDoc,
+} from "./recruitment";

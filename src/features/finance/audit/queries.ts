@@ -9,6 +9,7 @@ import { dateRangeFilter, fromDateInput } from "@/lib/dates";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { searchRegex, type ListParams, type Paginated } from "@/lib/list-params";
 import { DEPARTMENTS, INCOME_CATEGORIES, PAYMENT_METHODS, PROJECT_STAGES, labelOf } from "@/lib/constants";
+import { AVAILABILITY, CANDIDATE_STATUSES, type Availability, type CandidateStatus } from "@/lib/recruitment";
 import {
   AUDIT_ACTIONS,
   AUDIT_ENTITY_TYPES,
@@ -39,6 +40,9 @@ const TYPE_PERMISSION: Record<AuditEntityType, string> = {
   account_transfer: "finance.cash_bank:view",
   bank_party_rule: "finance.bank_statements:view",
   expense_category: "finance.expenses:view",
+  candidate: "hr.candidates:view",
+  job_opening: "hr.job_openings:view",
+  candidate_list: "hr.candidates:export",
 };
 
 /** The record types this person may read entries of. */
@@ -72,6 +76,12 @@ function hrefOf(type: string, id: string): string | null {
       return "/finance/bank-statements";
     case "expense_category":
       return "/finance/expenses";
+    case "candidate":
+      return `/hr/recruitment/candidates/${id}`;
+    case "job_opening":
+      return "/hr/recruitment/openings";
+    case "candidate_list":
+      return "/hr/recruitment";
     default:
       return null;
   }
@@ -148,6 +158,10 @@ function show(field: string, v: unknown, l: Lookups): string | null {
       return labelOf(PAYMENT_METHODS, s as (typeof PAYMENT_METHODS)[number]["value"]) || s;
     case "department":
       return labelOf(DEPARTMENTS, s as (typeof DEPARTMENTS)[number]["value"]) || s;
+    case "candidateStatus":
+      return labelOf(CANDIDATE_STATUSES, s as CandidateStatus) || s;
+    case "availability":
+      return labelOf(AVAILABILITY, s as Availability) || s;
     default:
       return s;
   }

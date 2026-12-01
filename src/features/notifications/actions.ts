@@ -45,6 +45,9 @@ const NOTICE_RULES: NoticeRule[] = [
     any: ["inventory.items:view"],
   },
   { match: { $or: [{ type: { $in: ["task_assigned", "task_comment"] } }, { "entity.type": "task" }] }, any: ["tasks.tasks:view"] },
+  // New applications name the candidate by code only (CAND-0007), never by name.
+  { match: { $or: [{ type: "candidate_application" }, { "entity.type": "candidate" }] }, any: ["hr.candidates:view"] },
+  page("/hr/recruitment", ["hr.candidates:view"]),
   page("/tasks", ["tasks.tasks:view"]),
   page("/finance", ["finance.dashboard:view"], { exact: true }),
   page("/finance/expenses", ["finance.expenses:view"]),

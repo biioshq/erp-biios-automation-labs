@@ -1,6 +1,6 @@
 import { Schema, model, models, type InferSchemaType, type Model, type Types } from "mongoose";
 
-export const NOTIFICATION_TYPES = ["low_stock", "out_of_stock", "task_assigned", "task_comment", "system"] as const;
+export const NOTIFICATION_TYPES = ["low_stock", "out_of_stock", "task_assigned", "task_comment", "system", "candidate_application"] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 /** In-app notifications. `user` null means everyone on the team sees it. */

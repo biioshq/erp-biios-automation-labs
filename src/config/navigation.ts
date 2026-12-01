@@ -1,5 +1,7 @@
 import {
   Upload,
+  UserSearch,
+  ContactRound,
   ArrowDownToLine,
   ArrowLeftRight,
   ArrowUpFromLine,
@@ -449,6 +451,17 @@ export const MODULES: NavModule[] = [
           { title: "Attendance rules", tab: "Rules", href: "/hr/attendance/rules", permission: "hr.settings:view", icon: Settings2, keywords: ["office hours", "holidays", "weekly off", "leave types", "late", "overtime"] },
         ],
       },
+      {
+        title: "Recruitment",
+        href: "/hr/recruitment",
+        anyPermission: ["hr.candidates:view", "hr.job_openings:view"],
+        icon: UserSearch,
+        keywords: ["hiring", "recruitment", "candidates", "applicants", "cv", "resume", "job openings", "vacancy", "interview"],
+        children: [
+          { title: "Candidates", href: "/hr/recruitment", permission: "hr.candidates:view", icon: ContactRound, keywords: ["candidate database", "applicants", "applications", "cv", "resume", "shortlisted", "interview", "on hold", "joined", "rejected", "follow-up"] },
+          { title: "Job openings", tab: "Openings", href: "/hr/recruitment/openings", permission: "hr.job_openings:view", icon: Briefcase, keywords: ["vacancy", "position", "apply link", "careers page", "application form", "hiring"] },
+        ],
+      },
     ],
   },
 ];
@@ -483,6 +496,8 @@ export const QUICK_ACTIONS: NavItem[] = [
   { title: "New what-if scenario", href: "/analytics/scenarios/new", permission: "analytics.scenarios:create", icon: FlaskConical, keywords: ["simulate", "plan"] },
   { title: "Mark attendance", href: "/hr/attendance", permission: "hr.attendance:create", icon: CalendarCheck, keywords: ["present", "absent", "in time", "out time", "hr"] },
   { title: "Record leave", href: "/hr/attendance/leaves?new=1", permission: "hr.leaves:create", icon: CalendarX, keywords: ["leave", "time off", "hr"] },
+  { title: "Add candidate", href: "/hr/recruitment?new=1", permission: "hr.candidates:create", icon: ContactRound, keywords: ["applicant", "cv", "resume", "hiring", "hr"] },
+  { title: "New job opening", href: "/hr/recruitment/openings?new=1", permission: "hr.job_openings:create", icon: Briefcase, keywords: ["vacancy", "position", "hiring", "hr"] },
 ];
 
 const matches = (href: string, exact: boolean | undefined, pathname: string) =>

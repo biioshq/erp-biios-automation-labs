@@ -57,7 +57,8 @@ export type FileEntityType =
   | "liability"
   | "capital"
   | "investment"
-  | "bank_statement";
+  | "bank_statement"
+  | "candidate";
 
 /** Every inventory page shows item photos, so seeing any of them is enough for a photo. */
 const INVENTORY_VIEWS = INVENTORY_RESOURCES.filter((r) => r.actions.includes("view")).map((r) => `${r.key}:view`);
@@ -83,6 +84,8 @@ export const FILE_VIEW_PERMISSIONS: Record<FileEntityType, string[]> = {
   capital: ["finance.equity:view"],
   investment: ["finance.investments:view"],
   bank_statement: ["finance.bank_statements:view"],
+  /** CVs and documents of a candidate: only people who may see the candidate database. */
+  candidate: ["hr.candidates:view"],
 };
 
 /**
@@ -95,17 +98,19 @@ export const FILE_ATTACH_PERMISSIONS: Record<UploadEntityType, string[]> = {
   task: ["tasks.tasks:create", "tasks.tasks:edit"],
   project: ["finance.projects:create", "finance.projects:edit"],
   movement: ["inventory.purchase:create"],
+  candidate: ["hr.candidates:create", "hr.candidates:edit"],
 };
 
 /** The record kinds an upload may name. */
-export type UploadEntityType = "expense" | "income" | "task" | "project" | "movement";
-export const UPLOAD_ENTITY_TYPES = ["expense", "income", "task", "project", "movement"] as const satisfies readonly UploadEntityType[];
+export type UploadEntityType = "expense" | "income" | "task" | "project" | "movement" | "candidate";
+export const UPLOAD_ENTITY_TYPES = ["expense", "income", "task", "project", "movement", "candidate"] as const satisfies readonly UploadEntityType[];
 
 const canAny = (user: SessionUser, permissions: readonly string[]) => permissions.some((p) => can(user, p));
 
 type StoreOptions = {
   kind: FileKind;
-  userId: string;
+  /** Who uploaded it; none for a file sent through the public application form. */
+  userId?: string | null;
   documentType?: ProjectDocumentType;
   projectId?: string;
   entity?: { type: FileEntityType; id: string };
@@ -132,7 +137,7 @@ export async function storeBuffer(input: StoreOptions & { bytes: Buffer; name: s
       documentType: input.documentType,
       project: input.projectId && Types.ObjectId.isValid(input.projectId) ? new Types.ObjectId(input.projectId) : undefined,
       entity: input.entity ? { type: input.entity.type, id: new Types.ObjectId(input.entity.id) } : undefined,
-      uploadedBy: new Types.ObjectId(input.userId),
+      uploadedBy: input.userId ? new Types.ObjectId(input.userId) : undefined,
       ...(input.driveFileId ? { driveFileId: input.driveFileId } : {}),
     });
   } catch (error) {

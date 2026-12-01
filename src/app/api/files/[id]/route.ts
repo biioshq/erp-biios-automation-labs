@@ -44,7 +44,8 @@ export async function GET(request: NextRequest, { params }: RouteContext<"/api/f
       "Content-Type": doc.mimeType,
       "Content-Length": String(bytes.byteLength),
       "Content-Disposition": `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encoded}`,
-      "Cache-Control": "private, max-age=3600",
+      // Candidate CVs can be anonymised or deleted: never kept in a browser cache.
+      "Cache-Control": doc.entity?.type === "candidate" ? "private, no-store" : "private, max-age=3600",
       "X-Content-Type-Options": "nosniff",
       // PDFs and images must stay viewable inline (Chrome's PDF viewer breaks under a sandbox CSP);
       // anything else is locked down.

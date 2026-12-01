@@ -7,6 +7,8 @@ import {
   BankPartyRule,
   BankStatement,
   BankTransaction,
+  Candidate,
+  CandidateApplication,
   CapitalEntry,
   CompanyProfile,
   EquityHolder,
@@ -15,7 +17,9 @@ import {
   ForecastSnapshot,
   Investment,
   Invoice,
+  JobOpening,
   Liability,
+  PublicRateBucket,
   Role,
   Scenario,
 } from "@/server/models";
@@ -29,8 +33,9 @@ type IndexedModel = { modelName: string; createIndexes(): Promise<unknown> };
  * have them, and on Vercel nothing builds their indexes: the startup setup does not run there
  * (src/instrumentation.ts) and Mongoose builds no indexes in production (src/server/db.ts). So
  * they are built here, once per process, before the first write (defineAction waits for it).
- * Only these collections are touched, never the ones that held data before. HR builds its own
- * (ensureHrIndexes in src/features/hr/server.ts).
+ * Only these collections are touched, never the ones that held data before. HR attendance builds its
+ * own (ensureHrIndexes in src/features/hr/server.ts); recruitment (candidates, applications, openings
+ * and the public form's rate buckets) is listed here.
  */
 const NEW_COLLECTION_MODELS: IndexedModel[] = [
   AccountTransfer,
@@ -39,6 +44,8 @@ const NEW_COLLECTION_MODELS: IndexedModel[] = [
   BankPartyRule,
   BankStatement,
   BankTransaction,
+  Candidate,
+  CandidateApplication,
   CapitalEntry,
   CompanyProfile,
   EquityHolder,
@@ -47,7 +54,9 @@ const NEW_COLLECTION_MODELS: IndexedModel[] = [
   ForecastSnapshot,
   Investment,
   Invoice,
+  JobOpening,
   Liability,
+  PublicRateBucket,
   Role,
   Scenario,
 ];

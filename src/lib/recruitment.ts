@@ -113,6 +113,16 @@ export const RECRUITMENT_DEPARTMENTS = [
 export const RETENTION_MONTHS = 24;
 export const CLOSED_RETENTION_MONTHS = 6;
 
+/**
+ * The moment `months` months before `now`: a profile whose last activity is earlier is past that
+ * retention period. The list's filter and the profile's banner both use this, so they always agree.
+ */
+export function retentionCutoff(now: Date, months: number): Date {
+  const d = new Date(now);
+  d.setUTCMonth(d.getUTCMonth() - months);
+  return d;
+}
+
 /** Field limits shared by the public form, HR forms and the models. */
 export const RECRUITMENT_LIMITS = {
   name: 120,

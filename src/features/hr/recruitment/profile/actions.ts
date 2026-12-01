@@ -6,12 +6,13 @@ import { defineAction } from "@/server/action";
 import { AppError, isDuplicateKeyError, notFound } from "@/server/errors";
 import { Candidate, CandidateApplication, FileModel, JobOpening, Notification } from "@/server/models";
 import { audit, diffSnapshots } from "@/server/audit";
-import { removeFile } from "@/features/files/server";
+import { removeFileBytesFirst } from "@/features/files/server";
 import { objectId } from "@/lib/zod";
-import { fromDateInput } from "@/lib/dates";
+import { fromDateInput, toDateInput } from "@/lib/dates";
 import { formatDateTime } from "@/lib/format";
 import { CLOSED_STATUSES, COMMUNICATION_METHODS, INTERVIEW_OUTCOMES, emailKeyOf, phoneKeyOf } from "@/lib/recruitment";
 import {
+  applicationDetailsSchema,
   applicationRemarksSchema,
   candidateDetailsSchema,
   candidateIdSchema,
@@ -79,12 +80,15 @@ async function candidateFileIds(candidateId: Types.ObjectId, apps: { cvFile?: un
   return [...new Set(ids.filter(Boolean).map((v) => String(v)))];
 }
 
-/** Removes stored files one by one; a file that cannot be removed does not stop the others. */
+/**
+ * Removes stored files one by one, the bytes before the record (so a storage failure leaves a record a
+ * later attempt can find); a file that cannot be removed does not stop the others.
+ */
 async function removeFiles(ids: string[]) {
   let failed = 0;
   for (const id of ids) {
     try {
-      await removeFile(id);
+      await removeFileBytesFirst(id);
     } catch (error) {
       failed += 1;
       console.error("[recruitment] could not remove a candidate file", id, error);
@@ -163,13 +167,12 @@ export const updateCandidateDetails = defineAction(
       ["location", candidate.location, input.location],
       ["links", candidate.links, input.links],
       ["notes", candidate.notes, input.notes],
+      // Free text and dates about the person: named only, so anonymising leaves no trace in the trail.
+      ["notice period", candidate.noticePeriod, input.noticePeriod],
+      ["expected joining date", candidate.expectedJoiningDate ? toDateInput(candidate.expectedJoiningDate) : null, input.expectedJoiningDate ?? null],
     ];
     const changedPersonal = personal.filter(([, before, after]) => (before || null) !== (after || null)).map(([field]) => field);
-    const changes = diffSnapshots(
-      { availability: candidate.availability, noticePeriod: candidate.noticePeriod, expectedJoiningDate: candidate.expectedJoiningDate },
-      { availability: input.availability, noticePeriod: input.noticePeriod, expectedJoiningDate },
-      ["availability", "noticePeriod", "expectedJoiningDate"],
-    );
+    const changes = diffSnapshots({ availability: candidate.availability }, { availability: input.availability }, ["availability"]);
     if (changedPersonal.length || changes.length) {
       await audit({
         action: "edited",
@@ -301,6 +304,27 @@ export const saveApplicationRemarks = defineAction(
   { permission: "hr.candidates:edit", revalidate: REVALIDATE, message: "Remarks saved" },
 );
 
+/** Sets or corrects an application's position and department (both show in filters and the export). */
+export const updateApplicationDetails = defineAction(
+  applicationDetailsSchema,
+  async (input) => {
+    const { application, candidate } = await loadApplication(input.applicationId);
+    await CandidateApplication.updateOne(
+      { _id: application._id },
+      input.department ? { $set: { position: input.position, department: input.department } } : { $set: { position: input.position }, $unset: { department: 1 } },
+    );
+    await refreshCandidate(application.candidate, { activity: true });
+    const changes = diffSnapshots(
+      { position: application.position, department: application.department },
+      { position: input.position, department: input.department },
+      ["position", "department"],
+    );
+    if (changes.length) await audit({ action: "edited", entity: entityOf(candidate), changes, note: "Application details changed" });
+    return { applicationId: input.applicationId };
+  },
+  { permission: "hr.candidates:edit", revalidate: REVALIDATE, message: "Application updated" },
+);
+
 const documentRemoveSchema = z.object({ applicationId: objectId, fileId: objectId });
 
 /**
@@ -318,7 +342,7 @@ export const removeApplicationDocument = defineAction(
       candidate: application.candidate,
       $or: [{ cvFile: fileId }, { documents: fileId }, { "resubmissions.files": fileId }],
     });
-    if (!stillUsed) await removeFile(input.fileId);
+    if (!stillUsed) await removeFileBytesFirst(input.fileId);
     await refreshCandidate(application.candidate, { activity: true });
     await audit({ action: "edited", entity: entityOf(candidate), note: `Document removed from the application for ${application.position}` });
     return { fileId: input.fileId };
@@ -571,7 +595,15 @@ export const anonymiseCandidate = defineAction(
         },
       );
     }
-    const failed = await removeFiles(fileIds);
+    let failed = await removeFiles(fileIds);
+    // An upload that finished while this ran is linked to the candidate too: remove it as well.
+    const late = (await FileModel.find({ "entity.type": "candidate", "entity.id": candidate._id }, { _id: 1 }).lean())
+      .map((f) => String(f._id))
+      .filter((id) => !fileIds.includes(id));
+    if (late.length) {
+      failed += await removeFiles(late);
+      fileIds.push(...late);
+    }
     await refreshCandidate(candidate._id, { activity: true, now });
     await audit({
       action: "anonymised",

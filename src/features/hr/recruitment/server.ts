@@ -25,8 +25,12 @@ export const candidateAuditLabel = (code: string) => code;
 /**
  * Recomputes a candidate's summary from their applications and communications:
  * currentStatus (latest application), statuses (every application's), positions, departments, openings,
- * counts, interview dates, the next interview, last contact and the next follow-up.
+ * counts, application and interview dates, pending interviews, last contact and the next follow-up.
  * `activity` also stamps lastActivityAt ("recently updated"). Safe to call any number of times.
+ *
+ * The write only lands if no other summary was written since this one read the applications
+ * (summaryVersion), so two changes at once (HR changing a status while the same person sends the form)
+ * can never leave a summary worked out from an outdated read; the loser reads again.
  */
 export async function refreshCandidate(
   candidateId: string | Types.ObjectId,
@@ -34,56 +38,83 @@ export async function refreshCandidate(
 ): Promise<void> {
   const id = oid(candidateId);
   const now = options.now ?? new Date();
-  const [apps, candidate] = await Promise.all([
-    CandidateApplication.find({ candidate: id }, { status: 1, appliedAt: 1, position: 1, department: 1, opening: 1, interviews: 1 })
-      .sort({ appliedAt: -1, _id: -1 })
-      .session(options.session ?? null)
-      .lean(),
-    Candidate.findById(id, { communications: 1 }).session(options.session ?? null).lean(),
-  ]);
-  if (!candidate) return;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [apps, candidate] = await Promise.all([
+      CandidateApplication.find({ candidate: id }, { status: 1, appliedAt: 1, position: 1, department: 1, opening: 1, interviews: 1 })
+        .sort({ appliedAt: -1, _id: -1 })
+        .session(options.session ?? null)
+        .lean(),
+      Candidate.findById(id, { communications: 1, summaryVersion: 1 }).session(options.session ?? null).lean(),
+    ]);
+    if (!candidate) return;
 
-  const latest = apps[0];
-  const unique = <T>(list: T[]) => [...new Set(list)];
-  const interviewDates: Date[] = [];
-  let nextInterviewAt: Date | null = null;
-  for (const app of apps) {
-    const open = !CLOSED_STATUSES.includes(app.status as CandidateStatus);
-    for (const interview of app.interviews ?? []) {
-      const at = interview.scheduledAt ? new Date(interview.scheduledAt) : null;
-      if (!at || Number.isNaN(at.getTime())) continue;
-      interviewDates.push(at);
-      const pending = (interview.outcome ?? "pending") === "pending";
-      if (open && pending && at >= now && (!nextInterviewAt || at < nextInterviewAt)) nextInterviewAt = at;
+    const latest = apps[0];
+    const unique = <T>(list: T[]) => [...new Set(list)];
+    const byTime = (a: Date, b: Date) => a.getTime() - b.getTime();
+    const interviewDates: Date[] = [];
+    const pendingInterviewDates: Date[] = [];
+    let nextInterviewAt: Date | null = null;
+    for (const app of apps) {
+      const open = !CLOSED_STATUSES.includes(app.status as CandidateStatus);
+      for (const interview of app.interviews ?? []) {
+        const at = interview.scheduledAt ? new Date(interview.scheduledAt) : null;
+        if (!at || Number.isNaN(at.getTime())) continue;
+        interviewDates.push(at);
+        const pending = (interview.outcome ?? "pending") === "pending";
+        if (open && pending) {
+          pendingInterviewDates.push(at);
+          if (at >= now && (!nextInterviewAt || at < nextInterviewAt)) nextInterviewAt = at;
+        }
+      }
     }
+
+    const comms = [...(candidate.communications ?? [])].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
+    const lastComm = comms[0];
+
+    const set: Record<string, unknown> = {
+      currentStatus: (latest?.status as CandidateStatus | undefined) ?? "new",
+      statuses: unique(apps.map((a) => a.status as CandidateStatus)),
+      positions: unique(apps.map((a) => a.position).filter((p): p is string => Boolean(p))),
+      departments: unique(apps.map((a) => a.department).filter((d): d is string => Boolean(d))),
+      openings: unique(apps.map((a) => (a.opening ? String(a.opening) : null)).filter((o): o is string => Boolean(o))).map(oid),
+      applicationsCount: apps.length,
+      appliedDates: apps.map((a) => new Date(a.appliedAt)).filter((d) => !Number.isNaN(d.getTime())).sort(byTime),
+      interviewDates: interviewDates.sort(byTime),
+      pendingInterviewDates: pendingInterviewDates.sort(byTime),
+      allClosed: apps.length > 0 && apps.every((a) => CLOSED_STATUSES.includes(a.status as CandidateStatus)),
+    };
+    const unset: Record<string, 1> = {};
+    const put = (field: string, value: unknown) => {
+      if (value === null || value === undefined) unset[field] = 1;
+      else set[field] = value;
+    };
+    put("latestApplication", latest?._id);
+    put("lastAppliedAt", latest?.appliedAt);
+    put("nextInterviewAt", nextInterviewAt);
+    put("lastContactedAt", lastComm?.at);
+    put("nextFollowUpAt", lastComm?.nextFollowUpAt);
+    if (options.activity) set.lastActivityAt = now;
+
+    const version = typeof candidate.summaryVersion === "number" ? candidate.summaryVersion : null;
+    const written = await Candidate.updateOne(
+      { _id: id, summaryVersion: version === null ? { $exists: false } : version },
+      { $set: set, $inc: { summaryVersion: 1 }, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
+      { session: options.session },
+    );
+    if (written.matchedCount > 0) return;
   }
+  console.warn("[recruitment] a candidate summary kept changing while it was refreshed; it will catch up on the next change");
+}
 
-  const comms = [...(candidate.communications ?? [])].sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
-  const lastComm = comms[0];
-
-  const set: Record<string, unknown> = {
-    currentStatus: (latest?.status as CandidateStatus | undefined) ?? "new",
-    statuses: unique(apps.map((a) => a.status as CandidateStatus)),
-    positions: unique(apps.map((a) => a.position).filter((p): p is string => Boolean(p))),
-    departments: unique(apps.map((a) => a.department).filter((d): d is string => Boolean(d))),
-    openings: unique(apps.map((a) => (a.opening ? String(a.opening) : null)).filter((o): o is string => Boolean(o))).map(oid),
-    applicationsCount: apps.length,
-    interviewDates: interviewDates.sort((a, b) => a.getTime() - b.getTime()),
-    allClosed: apps.length > 0 && apps.every((a) => CLOSED_STATUSES.includes(a.status as CandidateStatus)),
-  };
-  const unset: Record<string, 1> = {};
-  const put = (field: string, value: unknown) => {
-    if (value === null || value === undefined) unset[field] = 1;
-    else set[field] = value;
-  };
-  put("latestApplication", latest?._id);
-  put("lastAppliedAt", latest?.appliedAt);
-  put("nextInterviewAt", nextInterviewAt);
-  put("lastContactedAt", lastComm?.at);
-  put("nextFollowUpAt", lastComm?.nextFollowUpAt);
-  if (options.activity) set.lastActivityAt = now;
-
-  await Candidate.updateOne({ _id: id }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session: options.session });
+/** The first interview still ahead, from a candidate's pending interview times (read time, never stale). */
+export function nextInterviewOf(pending: readonly (Date | string)[] | null | undefined, now: Date = new Date()): Date | null {
+  let next: Date | null = null;
+  for (const value of pending ?? []) {
+    const at = new Date(value);
+    if (Number.isNaN(at.getTime()) || at < now) continue;
+    if (!next || at < next) next = at;
+  }
+  return next;
 }
 
 /**

@@ -7,6 +7,7 @@ import { connectDB } from "@/server/db";
 import { Candidate, type CandidateDoc } from "@/server/models";
 import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
 import { AVAILABILITY, CANDIDATE_STATUSES } from "@/lib/recruitment";
+import { nextInterviewOf } from "../server";
 import { candidateQuery, candidateSortStages, latestApplicationsOf } from "./queries";
 import type { CandidateListParams } from "./types";
 
@@ -82,7 +83,7 @@ type ExportDoc = Pick<
   | "positions"
   | "applicationsCount"
   | "lastAppliedAt"
-  | "nextInterviewAt"
+  | "pendingInterviewDates"
   | "availability"
   | "noticePeriod"
   | "expectedJoiningDate"
@@ -113,7 +114,7 @@ export async function loadCandidateExport(params: CandidateListParams, now: Date
         positions: 1,
         applicationsCount: 1,
         lastAppliedAt: 1,
-        nextInterviewAt: 1,
+        pendingInterviewDates: 1,
         availability: 1,
         noticePeriod: 1,
         expectedJoiningDate: 1,
@@ -133,7 +134,7 @@ export async function loadCandidateExport(params: CandidateListParams, now: Date
   const rows = kept.map((d): Cell[] => {
     const anonymised = Boolean(d.anonymisedAt);
     const app = d.latestApplication ? latest.get(String(d.latestApplication)) : undefined;
-    const next = dateOf(d.nextInterviewAt);
+    const next = nextInterviewOf(d.pendingInterviewDates as Date[] | undefined, now);
     return [
       d.code,
       anonymised ? "Anonymised candidate" : d.name,

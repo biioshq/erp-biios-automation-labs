@@ -73,7 +73,7 @@ export function CandidateStats({
           );
         })}
       </StatGrid>
-      <p className="px-1 text-xs text-muted-foreground">Each candidate counts once, by the status of their latest application. Anonymised profiles are left out.</p>
+      <p className="px-1 text-xs text-muted-foreground">A status card counts the candidates with any application in that status, the same people its list shows. Archived and anonymised profiles are left out.</p>
 
       {notices.retentionDue > 0 || notices.followUpsDue > 0 ? (
         <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">

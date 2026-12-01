@@ -106,6 +106,16 @@ const candidateSchema = new Schema(
     nextInterviewAt: { type: Date },
     /** Every interview date, for the interview date filter. */
     interviewDates: [{ type: Date }],
+    /**
+     * The times of interviews still awaiting an outcome on applications that are not closed. The next
+     * upcoming interview is worked out from these when the list is read (the first one not yet past), so
+     * it stays right after an earlier interview passes without anyone touching the record.
+     */
+    pendingInterviewDates: [{ type: Date }],
+    /** Every application date, so the application date filter finds earlier applications too. */
+    appliedDates: [{ type: Date }],
+    /** Bumped by every summary write: a summary worked out from an outdated read is never saved. */
+    summaryVersion: { type: Number },
     /** True once every application is joined or rejected. */
     allClosed: { type: Boolean, default: false },
 
@@ -132,6 +142,8 @@ candidateSchema.index({ statuses: 1 });
 candidateSchema.index({ lastAppliedAt: -1 });
 candidateSchema.index({ lastActivityAt: -1 });
 candidateSchema.index({ nextInterviewAt: 1 });
+candidateSchema.index({ pendingInterviewDates: 1 });
+candidateSchema.index({ appliedDates: 1 });
 candidateSchema.index({ positions: 1 });
 candidateSchema.index({ departments: 1 });
 
@@ -178,12 +190,17 @@ const candidateApplicationSchema = new Schema(
     department: { type: String, trim: true, maxlength: L.department },
     appliedAt: { type: Date, required: true },
     source: { type: String, enum: valuesOf(APPLICATION_SOURCES), required: true },
-    /** What the applicant typed on the form. The profile keeps its own details; these show any difference. */
+    /**
+     * What the applicant typed on the form. The profile keeps its own details (a form sent by anyone never
+     * changes another person's profile); these show any difference, and HR copies what is right.
+     */
     submitted: {
       name: { type: String, trim: true, maxlength: L.name },
       email: { type: String, trim: true, maxlength: L.email },
       phone: { type: String, trim: true, maxlength: L.phone },
       location: { type: String, trim: true, maxlength: L.location },
+      /** Ticked "keep my details for future openings" on this form. Recorded on the profile only for a new profile. */
+      futureConsent: { type: Boolean },
     },
     /** How a form submission was linked to a profile that already existed ("phone" alone is worth a check). */
     matchedBy: { type: String, enum: ["email", "phone", null], default: null },
@@ -208,6 +225,15 @@ const candidateApplicationSchema = new Schema(
           files: [{ type: Schema.Types.ObjectId, ref: "File" }],
           /** The form load that sent it, so a retried send adds nothing. */
           submissionId: { type: String, maxlength: 64 },
+          /** What was typed this time and how it was linked, for HR to check it is the same person. */
+          submitted: {
+            name: { type: String, trim: true, maxlength: L.name },
+            email: { type: String, trim: true, maxlength: L.email },
+            phone: { type: String, trim: true, maxlength: L.phone },
+            location: { type: String, trim: true, maxlength: L.location },
+            futureConsent: { type: Boolean },
+          },
+          matchedBy: { type: String, enum: ["email", "phone", null], default: null },
         },
         { _id: false },
       ),

@@ -255,6 +255,25 @@ export async function visibleFiles<T extends { id: string }>(files: T[], user: S
   return files.filter((_, i) => !hidden[i]);
 }
 
+/**
+ * Deletes the stored bytes first and the record only once they are gone, for files that must not
+ * outlive their record (anonymised or deleted candidates). If storage refuses, the record stays (with
+ * its name replaced, which may itself be personal) so a later attempt can still find the bytes; the
+ * error is thrown.
+ */
+export async function removeFileBytesFirst(fileId: string) {
+  if (!Types.ObjectId.isValid(fileId)) return;
+  const doc = await FileModel.findById(fileId, { storageKey: 1 }).lean();
+  if (!doc) return;
+  try {
+    await deleteStoredFile(doc.storageKey);
+  } catch (error) {
+    await FileModel.updateOne({ _id: doc._id }, { $set: { name: "Removed file" } }).catch(() => undefined);
+    throw error;
+  }
+  await FileModel.deleteOne({ _id: doc._id });
+}
+
 /** Deletes the record and its bytes. */
 export async function removeFile(fileId: string) {
   if (!Types.ObjectId.isValid(fileId)) return;

@@ -9,7 +9,7 @@ import { RECRUITMENT_LIMITS } from "@/lib/recruitment";
 import { publicApplicationSchema } from "@/features/hr/recruitment/schemas";
 import { keyedHash, verifyFormToken } from "@/features/hr/recruitment/careers/token";
 import { CV_KINDS, DOCUMENT_KINDS, FILE_TYPES, sniffFile } from "@/features/hr/recruitment/careers/sniff";
-import { clientIp, memoryRateLimit, persistentRateLimit } from "@/features/hr/recruitment/careers/rate";
+import { clientIp, memoryRateLimit, persistentIpLimit, persistentSharedLimit } from "@/features/hr/recruitment/careers/rate";
 import {
   ApplyError,
   findOpeningForApplication,
@@ -50,6 +50,7 @@ const GENERIC = "Your application could not be sent. Please try again in a few m
 const TEXT_FIELDS = [
   "opening",
   "position",
+  "department",
   "name",
   "email",
   "phone",
@@ -183,8 +184,8 @@ async function handle(request: NextRequest): Promise<NextResponse> {
   const quick = memoryRateLimit(ipHash);
   if (!quick.ok) return fail(RATE_LIMITED, 429, {}, { "Retry-After": String(quick.retryAfter) });
   await connectDB();
-  const shared = await persistentRateLimit({ ipHash, emailHash });
-  if (!shared.ok) return fail(RATE_LIMITED, 429, {}, { "Retry-After": String(shared.retryAfter) });
+  const perIp = await persistentIpLimit({ ipHash });
+  if (!perIp.ok) return fail(RATE_LIMITED, 429, {}, { "Retry-After": String(perIp.retryAfter) });
 
   // g. The unique indexes the write relies on (one profile per email, one application per form).
   try {
@@ -197,6 +198,15 @@ async function handle(request: NextRequest): Promise<NextResponse> {
   try {
     // h. The opening must exist and still be open; a general application names its own position.
     const opening: OpeningForApplication | null = data.opening ? await findOpeningForApplication(data.opening) : null;
+    // The email's and everyone's allowance count only submissions that passed every check above,
+    // and not a form sent again (a retry adds nothing).
+    const sentBefore = await CandidateApplication.exists({
+      $or: [{ submissionId: data.submissionId }, { "resubmissions.submissionId": data.submissionId }],
+    });
+    if (!sentBefore) {
+      const shared = await persistentSharedLimit({ emailHash });
+      if (!shared.ok) return fail(RATE_LIMITED, 429, {}, { "Retry-After": String(shared.retryAfter) });
+    }
     await submitApplication({ data, opening, cv, documents });
   } catch (error) {
     if (error instanceof ApplyError) return fail(error.message, error.status, error.fieldErrors ? { fieldErrors: error.fieldErrors } : {});

@@ -2,6 +2,7 @@
 
 import { Types } from "mongoose";
 import { defineAction } from "@/server/action";
+import { can } from "@/server/auth/session";
 import { AppError, notFound } from "@/server/errors";
 import { Candidate, CandidateApplication, FileModel } from "@/server/models";
 import { audit } from "@/server/audit";
@@ -23,7 +24,7 @@ const statusLabel = (value: string) => CANDIDATE_STATUSES.find((s) => s.value ==
 
 /** The candidate an application belongs to, refusing anonymised ones (nothing on them may change). */
 async function applicationWithCandidate(applicationId: string) {
-  const application = await CandidateApplication.findById(applicationId, { candidate: 1, status: 1, position: 1, cvFile: 1, documents: 1 }).lean();
+  const application = await CandidateApplication.findById(applicationId, { candidate: 1, status: 1, position: 1, cvFile: 1, documents: 1, createdBy: 1 }).lean();
   if (!application) throw notFound("The application");
   const candidate = await Candidate.findById(application.candidate, { code: 1, anonymisedAt: 1 }).lean();
   if (!candidate) throw notFound("The candidate");
@@ -93,6 +94,12 @@ export const attachApplicationFile = defineAction(
   applicationFileSchema,
   async (input, user) => {
     const { application, candidate } = await applicationWithCandidate(input.applicationId);
+    // Changing an application's files is editing it. Someone who may only add candidates may still give
+    // the CV to the application they have just added, as long as it has none yet.
+    if (!can(user, "hr.candidates:edit")) {
+      const ownNew = String(application.createdBy ?? "") === user.id && !application.cvFile && input.as === "cv";
+      if (!ownNew) throw new AppError("You do not have permission to do this. Ask an admin if you need it.", "forbidden");
+    }
     const file = await FileModel.findById(input.fileId, { entity: 1, uploadedBy: 1 }).lean();
     const candidateId = String(application.candidate);
     const ownsIt = file?.entity?.id ? file.entity.type === "candidate" && String(file.entity.id) === candidateId : false;

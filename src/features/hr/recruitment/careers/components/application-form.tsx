@@ -19,6 +19,7 @@ import {
   CLOSED_RETENTION_MONTHS,
   CV_ACCEPT,
   DOCUMENT_ACCEPT,
+  RECRUITMENT_DEPARTMENTS,
   RECRUITMENT_LIMITS as L,
   RETENTION_MONTHS,
 } from "@/lib/recruitment";
@@ -113,6 +114,7 @@ export function ApplicationForm({
     defaultValues: {
       opening: opening?.slug ?? "",
       position: "",
+      department: "",
       name: "",
       email: "",
       phone: "",
@@ -224,6 +226,7 @@ export function ApplicationForm({
       };
       put("opening", opening?.slug);
       put("position", general ? values.position : undefined);
+      put("department", general ? values.department : undefined);
       put("name", values.name);
       put("email", values.email);
       put("phone", values.phone);
@@ -353,6 +356,16 @@ export function ApplicationForm({
               label="Position you are interested in"
               required
               placeholder="For example Site engineer"
+              className="sm:col-span-2"
+            />
+          ) : null}
+          {general ? (
+            <SelectField
+              control={form.control}
+              name="department"
+              label="Department (optional)"
+              placeholder="Choose"
+              options={RECRUITMENT_DEPARTMENTS.map((d) => ({ value: d, label: d }))}
               className="sm:col-span-2"
             />
           ) : null}

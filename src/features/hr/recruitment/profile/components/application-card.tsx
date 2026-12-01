@@ -22,14 +22,16 @@ import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { StatusBadge, type Tone } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDate } from "@/lib/format";
-import { RECRUITMENT_LIMITS as L, type InterviewOutcome } from "@/lib/recruitment";
+import { RECRUITMENT_DEPARTMENTS, RECRUITMENT_LIMITS as L, type InterviewOutcome } from "@/lib/recruitment";
 import { cn } from "@/lib/utils";
 import { CandidateStatusBadge, StatusMenu, statusLabel } from "../../components/status";
-import { removeApplicationDocument, removeInterview, saveApplicationRemarks } from "../actions";
+import { removeApplicationDocument, removeInterview, saveApplicationRemarks, updateApplicationDetails } from "../actions";
 import { receivedLabel, type ApplicationView, type InterviewView } from "../types";
 import { InterviewSheet } from "./interview-sheet";
 import {
@@ -106,6 +108,7 @@ export function ApplicationCard({
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {canEdit ? <ApplicationDetailsButton application={a} /> : null}
             <StatusMenu applicationId={a.id} status={a.status} position={a.position} canEdit={canEdit} />
             <CollapsibleTrigger asChild>
               <Button variant="ghost" size="icon-sm" aria-label={open ? "Hide details" : "Show details"}>
@@ -140,6 +143,79 @@ export function ApplicationCard({
         </CollapsibleContent>
       </article>
     </Collapsible>
+  );
+}
+
+/** Sets or corrects the position and department (a general application arrives without a department). */
+function ApplicationDetailsButton({ application: a }: { application: ApplicationView }) {
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState(a.position);
+  const [department, setDepartment] = useState(a.department ?? "");
+  const { pending, run } = useRunAction();
+  const listId = `departments-${a.id}`;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`Edit position and department of the application for ${a.position}`}
+        onClick={() => {
+          setPosition(a.position);
+          setDepartment(a.department ?? "");
+          setOpen(true);
+        }}
+      >
+        <Pencil />
+      </Button>
+      <Dialog open={open} onOpenChange={(o) => !pending && setOpen(o)}>
+        <DialogContent className="sm:max-w-md">
+          <form
+            className="grid gap-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(() => updateApplicationDetails({ applicationId: a.id, position, department: department || undefined }), {
+                success: "Application updated",
+                onDone: () => setOpen(false),
+              });
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Position and department</DialogTitle>
+              <DialogDescription>What this application is for. Both are used by the filters and the export.</DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-2">
+              <Label htmlFor={`position-${a.id}`}>Position</Label>
+              <Input id={`position-${a.id}`} value={position} maxLength={L.position} required onChange={(e) => setPosition(e.target.value)} />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor={`department-${a.id}`}>Department</Label>
+              <Input
+                id={`department-${a.id}`}
+                value={department}
+                maxLength={L.department}
+                list={listId}
+                placeholder="For example Business development"
+                onChange={(e) => setDepartment(e.target.value)}
+              />
+              <datalist id={listId}>
+                {RECRUITMENT_DEPARTMENTS.map((d) => (
+                  <option key={d} value={d} />
+                ))}
+              </datalist>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpen(false)} disabled={pending}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={pending || !position.trim()}>
+                {pending ? <Spinner /> : null}
+                Save
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
@@ -230,6 +306,17 @@ function FilesBlock({ application: a, candidateId, canEdit }: { application: App
                   {formatDateTimeIST(r.at)}
                   {r.note ? ` · ${r.note}` : ""}
                 </p>
+                {r.matchedBy === "phone" ? (
+                  <p className="flex items-start gap-1.5 text-xs text-warning">
+                    <Phone className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                    Linked by phone number only: check that it is the same person.
+                  </p>
+                ) : null}
+                {r.differences.length ? (
+                  <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                    Typed this time: {r.differences.map((d) => `${d.label.toLowerCase()} ${d.submitted}`).join(", ")} (the profile was not changed)
+                  </p>
+                ) : null}
                 {r.files.length ? (
                   <ul className="space-y-2">
                     {r.files.map((f) => (
@@ -275,6 +362,11 @@ function SubmittedBlock({ application: a, candidateName }: { application: Applic
             <InfoRow label="Email given">{a.submitted.email}</InfoRow>
             <InfoRow label="Phone given">{a.submitted.phone}</InfoRow>
             <InfoRow label="City given">{a.submitted.location}</InfoRow>
+            {a.submitted.futureConsent !== null ? (
+              <InfoRow label="Keep for future openings">
+                {a.submitted.futureConsent ? "Ticked on this form" : "Not ticked on this form"}
+              </InfoRow>
+            ) : null}
           </>
         ) : null}
         {a.links ? (

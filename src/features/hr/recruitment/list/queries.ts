@@ -12,9 +12,11 @@ import {
   CLOSED_RETENTION_MONTHS,
   RECRUITMENT_LIMITS,
   RETENTION_MONTHS,
+  retentionCutoff,
   type Availability,
   type CandidateStatus,
 } from "@/lib/recruitment";
+import { nextInterviewOf } from "../server";
 import { CANDIDATE_FILTER_KEYS, CANDIDATE_SORTS, CANDIDATE_VIEWS, type CandidateSort } from "../schemas";
 import type {
   CandidateCounts,
@@ -78,12 +80,7 @@ export function parseCandidateParams(sp: SearchParams): CandidateListParams {
   };
 }
 
-/** The moment `months` months before `now`. */
-function monthsBefore(now: Date, months: number): Date {
-  const d = new Date(now);
-  d.setUTCMonth(d.getUTCMonth() - months);
-  return d;
-}
+const monthsBefore = retentionCutoff;
 
 /** Last activity before `cutoff` (profiles from before lastActivityAt existed fall back to when they were added). */
 const inactiveSince = (cutoff: Date) => ({
@@ -113,7 +110,7 @@ export function retentionDueFilter(now: Date): QueryFilter<CandidateDoc> {
  * - status: any of the candidate's applications is in one of the statuses, so "On hold" stays
  *   findable after a newer application.
  * - position, department, opening: any application. availability: the profile's.
- * - from/to: the latest application date. ifrom/ito: any interview in the range.
+ * - from/to: any application date in the range. ifrom/ito: any interview in the range.
  * - view: active (default), archived (archived or anonymised) or all.
  * - consent=future, followup=due (planned follow-up today or earlier), retention=due.
  */
@@ -145,8 +142,9 @@ export function candidateQuery(params: CandidateListParams, now: Date = new Date
   const openings = values("opening").filter((o) => OBJECT_ID.test(o));
   if (openings.length) and.push({ openings: { $in: openings.map((o) => new Types.ObjectId(o)) } });
 
+  // Any application in the range (appliedDates), so a person who applied again later is still found.
   const applied = dateRangeFilter(params.from, params.to);
-  if (applied) and.push({ lastAppliedAt: applied });
+  if (applied) and.push({ $or: [{ appliedDates: { $elemMatch: applied } }, { appliedDates: { $exists: false }, lastAppliedAt: applied }] });
   const interview = dateRangeFilter(params.ifrom, params.ito);
   if (interview) and.push({ interviewDates: { $elemMatch: interview } });
 
@@ -165,8 +163,18 @@ export function candidateSortStages(sortBy: CandidateSort, now: Date = new Date(
   if (sortBy === "updated") return [{ $sort: { lastActivityAt: -1, _id: -1 } }];
   if (sortBy === "interview") {
     return [
-      { $addFields: { _noUpcoming: { $cond: [{ $gte: ["$nextInterviewAt", now] }, 0, 1] } } },
-      { $sort: { _noUpcoming: 1, nextInterviewAt: 1, lastAppliedAt: -1, _id: -1 } },
+      // The next interview is worked out now from the pending ones, so it never goes stale.
+      {
+        $addFields: {
+          _next: {
+            $min: {
+              $filter: { input: { $ifNull: ["$pendingInterviewDates", []] }, as: "d", cond: { $gte: ["$$d", now] } },
+            },
+          },
+        },
+      },
+      { $addFields: { _noUpcoming: { $cond: [{ $eq: [{ $type: "$_next" }, "date"] }, 0, 1] } } },
+      { $sort: { _noUpcoming: 1, _next: 1, lastAppliedAt: -1, _id: -1 } },
     ];
   }
   return [{ $sort: { lastAppliedAt: -1, _id: -1 } }];
@@ -187,7 +195,7 @@ const LIST_PROJECTION = {
   positions: 1,
   applicationsCount: 1,
   lastAppliedAt: 1,
-  nextInterviewAt: 1,
+  pendingInterviewDates: 1,
   availability: 1,
   lastActivityAt: 1,
   nextFollowUpAt: 1,
@@ -208,7 +216,7 @@ type ListDoc = Pick<
   | "positions"
   | "applicationsCount"
   | "lastAppliedAt"
-  | "nextInterviewAt"
+  | "pendingInterviewDates"
   | "availability"
   | "lastActivityAt"
   | "nextFollowUpAt"
@@ -228,7 +236,7 @@ export async function latestApplicationsOf(ids: (Types.ObjectId | null | undefin
 
 function toRow(doc: ListDoc, latest: LatestApplication | undefined, now: Date): CandidateRow {
   const anonymised = Boolean(doc.anonymisedAt);
-  const next = doc.nextInterviewAt ? new Date(doc.nextInterviewAt) : null;
+  const next = nextInterviewOf(doc.pendingInterviewDates as Date[] | undefined, now);
   const followUp = doc.nextFollowUpAt ? new Date(doc.nextFollowUpAt) : null;
   return {
     id: String(doc._id),
@@ -244,7 +252,7 @@ function toRow(doc: ListDoc, latest: LatestApplication | undefined, now: Date): 
     positionsCount: doc.positions?.length ?? 0,
     applicationsCount: doc.applicationsCount ?? 0,
     lastAppliedAt: iso(doc.lastAppliedAt),
-    nextInterviewAt: next && next >= now ? next.toISOString() : null,
+    nextInterviewAt: next ? next.toISOString() : null,
     availability: (doc.availability as Availability | undefined) ?? null,
     lastActivityAt: iso(doc.lastActivityAt),
     nextFollowUpAt: iso(followUp),
@@ -278,28 +286,39 @@ export async function listCandidates(params: CandidateListParams, now: Date = ne
   };
 }
 
-/** The dashboard cards, in one aggregate: active candidates by status, plus how many are archived. */
+/**
+ * The dashboard cards, in one aggregate over the active candidates (not archived, not anonymised):
+ * the total, how many are archived, and per status the candidates with any application in that status.
+ * That is exactly what each card's link (?status=X) lists, so a card and its list always agree; someone
+ * with an older application on hold and a newer one shortlisted counts under both.
+ */
 export async function candidateCounts(): Promise<CandidateCounts> {
   await connectDB();
-  const groups = await Candidate.aggregate<{ _id: { status: string | null; archived: boolean }; n: number }>([
+  const [result] = await Candidate.aggregate<{
+    totals: { _id: boolean; n: number }[];
+    statuses: { _id: string | null; n: number }[];
+  }>([
     { $match: { anonymisedAt: null } },
     {
-      $group: {
-        _id: { status: "$currentStatus", archived: { $eq: [{ $type: "$archivedAt" }, "date"] } },
-        n: { $sum: 1 },
+      $facet: {
+        totals: [{ $group: { _id: { $eq: [{ $type: "$archivedAt" }, "date"] }, n: { $sum: 1 } } }],
+        statuses: [
+          { $match: { archivedAt: null } },
+          { $unwind: "$statuses" },
+          { $group: { _id: "$statuses", n: { $sum: 1 } } },
+        ],
       },
     },
   ]);
   const byStatus = Object.fromEntries(CANDIDATE_STATUSES.map((s) => [s.value, 0])) as Record<CandidateStatus, number>;
   let total = 0;
   let archived = 0;
-  for (const g of groups) {
-    if (g._id.archived) {
-      archived += g.n;
-      continue;
-    }
-    total += g.n;
-    const status = (g._id.status ?? "new") as CandidateStatus;
+  for (const t of result?.totals ?? []) {
+    if (t._id) archived += t.n;
+    else total += t.n;
+  }
+  for (const g of result?.statuses ?? []) {
+    const status = g._id as CandidateStatus;
     if (status in byStatus) byStatus[status] += g.n;
   }
   return { total, archived, byStatus };

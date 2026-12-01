@@ -4,7 +4,7 @@ import { can, getCurrentUser } from "@/server/auth/session";
 import { rateLimit } from "@/server/rate-limit";
 import { connectDB } from "@/server/db";
 import { UploadError } from "@/server/storage";
-import { FILE_KINDS } from "@/server/models";
+import { Candidate, FILE_KINDS } from "@/server/models";
 import { FILE_ATTACH_PERMISSIONS, UPLOAD_ENTITY_TYPES, storeFile, toFileDTO } from "@/features/files/server";
 import { bumpChanges } from "@/server/changes";
 import { PROJECT_DOCUMENT_TYPES, valuesOf } from "@/lib/constants";
@@ -45,6 +45,15 @@ export async function POST(request: NextRequest) {
   // kind of record. Uploads for a form that is not saved yet stay open to everyone signed in.
   if (meta.data.entityType && meta.data.entityId && !FILE_ATTACH_PERMISSIONS[meta.data.entityType].some((p) => can(user, p))) {
     return NextResponse.json({ error: "You do not have permission to do this." }, { status: 403 });
+  }
+  // A candidate's CV is always stored on that candidate (a file on no record is open to everyone signed
+  // in), and only while the profile can still change (not anonymised).
+  if (meta.data.entityType === "candidate") {
+    if (!meta.data.entityId) return NextResponse.json({ error: "Upload a candidate's files from their profile." }, { status: 400 });
+    await connectDB();
+    if (!(await Candidate.exists({ _id: meta.data.entityId, anonymisedAt: null }))) {
+      return NextResponse.json({ error: "The candidate was not found, or was anonymised." }, { status: 404 });
+    }
   }
 
   try {

@@ -14,6 +14,7 @@ import {
   CLOSED_RETENTION_MONTHS,
   COMMUNICATION_METHODS,
   RETENTION_MONTHS,
+  retentionCutoff,
   emailKeyOf,
   phoneKeyOf,
   type ApplicationSource,
@@ -72,12 +73,28 @@ export function retentionDueSince(
   if (!last) return null;
   const consented = Boolean(candidate.consent?.futureConsideration);
   if (!consented && !candidate.allClosed) return null;
-  const due = addMonths(new Date(last), consented ? RETENTION_MONTHS : CLOSED_RETENTION_MONTHS);
-  return due <= now ? due : null;
+  const months = consented ? RETENTION_MONTHS : CLOSED_RETENTION_MONTHS;
+  if (!(new Date(last) < retentionCutoff(now, months))) return null;
+  const due = addMonths(new Date(last), months);
+  return due <= now ? due : now;
 }
 
 const methodLabel = (m: string) => COMMUNICATION_METHODS.find((x) => x.value === m)?.label ?? m;
 
+
+type StoredSubmitted = { name?: string | null; email?: string | null; phone?: string | null; location?: string | null; futureConsent?: boolean | null };
+
+/** What was typed on a form, as the profile shows it. */
+function submittedView(s: StoredSubmitted | null | undefined) {
+  if (!s) return null;
+  return {
+    name: text(s.name),
+    email: text(s.email),
+    phone: text(s.phone),
+    location: text(s.location),
+    futureConsent: typeof s.futureConsent === "boolean" ? s.futureConsent : null,
+  };
+}
 
 const sameName = (a: string, b: string) => a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -141,9 +158,7 @@ export async function getCandidateProfile(id: string, user: SessionUser): Promis
       statusChangedAt: iso(a.statusChangedAt),
       // Nobody can check an anonymised profile against the person any more.
       matchedBy: candidate.anonymisedAt ? null : ((a.matchedBy as "email" | "phone" | null | undefined) ?? null),
-      submitted: submitted
-        ? { name: text(submitted.name), email: text(submitted.email), phone: text(submitted.phone), location: text(submitted.location) }
-        : null,
+      submitted: submittedView(submitted),
       differences: candidate.anonymisedAt ? [] : differencesOf(submitted, profileContact),
       availability: (a.availability as Availability | undefined) ?? null,
       noticePeriod: text(a.noticePeriod),
@@ -153,7 +168,17 @@ export async function getCandidateProfile(id: string, user: SessionUser): Promis
       cv: fileOf(a.cvFile),
       documents: filesOf(a.documents),
       resubmissions: (a.resubmissions ?? [])
-        .map((r) => ({ at: iso(r.at) ?? "", note: text(r.note), files: filesOf(r.files) }))
+        .map((r) => {
+          const typed = r.submitted && (r.submitted.name || r.submitted.email || r.submitted.phone) ? r.submitted : null;
+          return {
+            at: iso(r.at) ?? "",
+            note: text(r.note),
+            files: filesOf(r.files),
+            submitted: candidate.anonymisedAt ? null : submittedView(typed),
+            matchedBy: candidate.anonymisedAt ? null : ((r.matchedBy as "email" | "phone" | null | undefined) ?? null),
+            differences: candidate.anonymisedAt ? [] : differencesOf(typed, profileContact),
+          };
+        })
         .sort((x, y) => y.at.localeCompare(x.at)),
       interviews: (a.interviews ?? [])
         .map((i) => ({

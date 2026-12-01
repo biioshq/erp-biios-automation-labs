@@ -33,7 +33,16 @@ export type InterviewView = {
   createdAt: string | null;
 };
 
-export type ResubmissionView = { at: string; note: string | null; files: FileDTO[] };
+export type SubmittedView = { name: string | null; email: string | null; phone: string | null; location: string | null; futureConsent: boolean | null };
+
+export type ResubmissionView = {
+  at: string;
+  note: string | null;
+  files: FileDTO[];
+  submitted: SubmittedView | null;
+  matchedBy: "email" | "phone" | null;
+  differences: SubmittedDifference[];
+};
 
 /** A difference between what was typed on the form and the profile (name, email or phone). */
 export type SubmittedDifference = { field: "name" | "email" | "phone"; label: string; submitted: string; profile: string | null };
@@ -48,7 +57,7 @@ export type ApplicationView = {
   status: CandidateStatus;
   statusChangedAt: string | null;
   matchedBy: "email" | "phone" | null;
-  submitted: { name: string | null; email: string | null; phone: string | null; location: string | null } | null;
+  submitted: SubmittedView | null;
   differences: SubmittedDifference[];
   availability: Availability | null;
   noticePeriod: string | null;

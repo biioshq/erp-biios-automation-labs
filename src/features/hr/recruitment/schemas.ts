@@ -7,6 +7,7 @@ import {
   COMMUNICATION_METHODS,
   INTERVIEW_MODES,
   INTERVIEW_OUTCOMES,
+  RECRUITMENT_DEPARTMENTS,
   RECRUITMENT_LIMITS as L,
 } from "@/lib/recruitment";
 
@@ -99,6 +100,12 @@ export const publicApplicationSchema = z.object({
     .transform((v) => (v ? v.toLowerCase() : undefined)),
   /** Typed by the applicant on a general application; ignored when an opening is given. */
   position: optionalText(L.position),
+  /** Chosen from RECRUITMENT_DEPARTMENTS on a general application (optional); ignored when an opening is given. */
+  department: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v : undefined))
+    .pipe(z.enum(RECRUITMENT_DEPARTMENTS, { error: "Choose a department from the list" }).optional()),
   name: requiredText("Your name", L.name),
   email,
   phone,
@@ -263,6 +270,14 @@ export const candidateDetailsSchema = z.object({
 export type CandidateDetailsInput = z.input<typeof candidateDetailsSchema>;
 
 export const applicationRemarksSchema = z.object({ applicationId: objectId, hrRemarks: optionalText(L.hrRemarks) });
+
+/** HR sets or corrects what an application is for (a general application arrives without a department). */
+export const applicationDetailsSchema = z.object({
+  applicationId: objectId,
+  position: requiredText("Position", L.position),
+  department: optionalText(L.department),
+});
+export type ApplicationDetailsInput = z.input<typeof applicationDetailsSchema>;
 
 /** Attach an uploaded file to an application as its CV or as a supporting document. */
 export const applicationFileSchema = z.object({

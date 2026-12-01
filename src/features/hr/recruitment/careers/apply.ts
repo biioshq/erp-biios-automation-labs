@@ -80,7 +80,7 @@ export async function submitApplication(input: Submission): Promise<void> {
   const now = input.now ?? new Date();
   const position = (opening ? opening.title : data.position)?.trim();
   if (!position) throw new ApplyError("Type the position you are applying for.", 400, { position: ["Type the position you are applying for"] });
-  const department = opening?.department ?? undefined;
+  const department = opening ? (opening.department ?? undefined) : data.department;
   const expectedJoiningDate = data.expectedJoiningDate ? fromDateInput(data.expectedJoiningDate) : undefined;
 
   // i. The same form sent again (a double click, a retry after a lost answer): nothing more to do.
@@ -182,7 +182,16 @@ export async function submitApplication(input: Submission): Promise<void> {
       const added = await CandidateApplication.updateOne(
         { _id: inProgress._id, "resubmissions.submissionId": { $ne: data.submissionId } },
         {
-          $push: { resubmissions: { at: now, note: "Sent the application form again", files: storedIds, submissionId: data.submissionId } },
+          $push: {
+            resubmissions: {
+              at: now,
+              note: "Sent the application form again",
+              files: storedIds,
+              submissionId: data.submissionId,
+              submitted: { name: data.name, email: data.email, phone: data.phone, location: data.location, futureConsent: data.futureConsent },
+              matchedBy,
+            },
+          },
           $addToSet: { documents: { $each: storedIds } },
         },
       );
@@ -200,7 +209,7 @@ export async function submitApplication(input: Submission): Promise<void> {
           department,
           appliedAt: now,
           source: "careers_form",
-          submitted: { name: data.name, email: data.email, phone: data.phone, location: data.location },
+          submitted: { name: data.name, email: data.email, phone: data.phone, location: data.location, futureConsent: data.futureConsent },
           matchedBy,
           availability: data.availability,
           noticePeriod: data.noticePeriod,
@@ -267,54 +276,22 @@ export async function submitApplication(input: Submission): Promise<void> {
 }
 
 /**
- * The profile a submission was linked to: details HR already has are never overwritten, only empty
- * ones are filled; availability, notice period and expected joining date take the newest answer;
- * consent is what this submission said; an archived profile comes back, as the person applied again.
+ * The profile a submission was linked to. Anyone can send the form with someone else's email or phone,
+ * so it never changes who the person is: name, email, phone, city, link and consent for future openings
+ * stay as they are (what was typed, and the consent ticked, are kept on the application for HR to
+ * compare and copy). Only the newest availability, notice period and expected joining date are taken,
+ * and an archived profile comes back to the active list, because a new application is waiting.
  */
 async function updateMatchedProfile(candidate: CandidateDoc, data: PublicApplication, now: Date, expectedJoiningDate: Date | undefined) {
-  const set: Record<string, unknown> = {
-    availability: data.availability,
-    "consent.applicationAt": now,
-    "consent.futureConsideration": data.futureConsent,
-    "consent.source": "form",
-    lastActivityAt: now,
-  };
+  const set: Record<string, unknown> = { availability: data.availability, lastActivityAt: now };
   const unset: Record<string, 1> = {};
   if (data.noticePeriod) set.noticePeriod = data.noticePeriod;
   if (expectedJoiningDate) set.expectedJoiningDate = expectedJoiningDate;
-  if (data.futureConsent) set["consent.futureAt"] = now;
-  else unset["consent.futureAt"] = 1;
-  if (!candidate.name) set.name = data.name;
-  if (!candidate.phone) {
-    set.phone = data.phone;
-    const phoneKey = phoneKeyOf(data.phone);
-    if (phoneKey) set.phoneKey = phoneKey;
-  }
-  if (!candidate.location) set.location = data.location;
-  if (!candidate.links && data.links) set.links = data.links;
   if (candidate.archivedAt) {
     unset.archivedAt = 1;
     unset.archivedBy = 1;
   }
-  const emailKey = emailKeyOf(data.email);
-  const fillEmail = !candidate.email && Boolean(emailKey);
-
-  const write = (withEmail: boolean) =>
-    Candidate.updateOne(
-      { _id: candidate._id },
-      {
-        $set: withEmail ? { ...set, email: data.email, emailKey } : set,
-        ...(Object.keys(unset).length ? { $unset: unset } : {}),
-      },
-    );
-  try {
-    await write(fillEmail);
-  } catch (error) {
-    // Another profile took this email in the meantime: keep the rest of the update without it.
-    if (fillEmail && isDuplicateKeyError(error)) {
-      await write(false).catch((e) => logFailure("profile update", e));
-    } else {
-      logFailure("profile update", error);
-    }
-  }
+  await Candidate.updateOne({ _id: candidate._id }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) }).catch((error) =>
+    logFailure("profile update", error),
+  );
 }

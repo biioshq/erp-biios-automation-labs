@@ -133,3 +133,10 @@ export type CandidateProfile = {
 
 /** The start of the audit note written when a communication is logged; the activity feed shows the entry itself instead. */
 export const COMMUNICATION_LOGGED = "Communication logged";
+
+/** What the first status entry of an application says, by how it came in. */
+export function receivedLabel(source: ApplicationSource | string): string {
+  if (source === "careers_form") return "Application received";
+  if (source === "re_engaged") return "Considered again by HR";
+  return "Added by HR";
+}

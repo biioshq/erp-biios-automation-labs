@@ -34,7 +34,7 @@ import type {
   OpeningOption,
   SubmittedDifference,
 } from "./types";
-import { COMMUNICATION_LOGGED } from "./types";
+import { COMMUNICATION_LOGGED, receivedLabel } from "./types";
 
 /**
  * Reading one candidate for the profile page: the person, every application (newest first) with its
@@ -80,12 +80,6 @@ export function retentionDueSince(
 const methodLabel = (m: string) => COMMUNICATION_METHODS.find((x) => x.value === m)?.label ?? m;
 const sourceLabel = (s: string) => APPLICATION_SOURCES.find((x) => x.value === s)?.label ?? s;
 
-/** What the first history entry of an application says, by how it came in. */
-export function receivedLabel(source: ApplicationSource | string): string {
-  if (source === "careers_form") return "Application received";
-  if (source === "re_engaged") return "Considered again by HR";
-  return "Added by HR";
-}
 
 const sameName = (a: string, b: string) => a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
 

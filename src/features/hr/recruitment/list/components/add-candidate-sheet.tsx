@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Controller, useForm, useWatch, type Control } from "react-hook-form";
@@ -99,6 +99,7 @@ function AddCandidateForm({
   const [cvError, setCvError] = useState<string | null>(null);
   const [duplicate, setDuplicate] = useState<{ key: string; value: Duplicate } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const duplicateNotice = useRef<HTMLDivElement>(null);
 
   const form = useForm<CandidateAddInput, unknown, CandidateAdd>({
     resolver: zodResolver(candidateAddSchema),
@@ -126,6 +127,11 @@ function AddCandidateForm({
   // A duplicate notice belongs to the email and phone it was found for.
   const contactKey = `${email ?? ""}|${phone ?? ""}`;
   const shownDuplicate = duplicate?.key === contactKey ? duplicate.value : null;
+  // The notice sits at the top of a long form: bring it into view when it appears.
+  const shownDuplicateId = shownDuplicate?.id ?? null;
+  useEffect(() => {
+    if (shownDuplicateId) duplicateNotice.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [shownDuplicateId]);
 
   const departmentSuggestions = [...new Set([...RECRUITMENT_DEPARTMENTS, ...departments])].sort((a, b) => a.localeCompare(b));
   const openingOptions = openings.map((o) => ({
@@ -155,7 +161,12 @@ function AddCandidateForm({
       }
       if (!result.data.created) {
         setPhase("idle");
-        setDuplicate({ key: contactKey, value: result.data.duplicate });
+        const found = result.data.duplicate;
+        setDuplicate({ key: contactKey, value: found });
+        toast.warning(`Already in the database as ${found.code}`, {
+          description: "Nothing was added. Open the profile to add a new application there.",
+          action: { label: "Open profile", onClick: () => router.push(`/hr/recruitment/candidates/${found.id}`) },
+        });
         return;
       }
       const { id, applicationId, code } = result.data;
@@ -192,7 +203,7 @@ function AddCandidateForm({
     <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col" noValidate>
       <FormSheetBody className="space-y-6">
         {shownDuplicate ? (
-          <div role="alert" className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2.5 text-sm">
+          <div ref={duplicateNotice} role="alert" className="flex scroll-mt-4 items-start gap-2 rounded-lg border border-warning/30 bg-warning/8 px-3 py-2.5 text-sm">
             <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden />
             <div className="min-w-0 space-y-1.5">
               <p className="text-pretty">

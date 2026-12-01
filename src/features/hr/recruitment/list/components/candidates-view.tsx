@@ -147,7 +147,7 @@ export function CandidatesView({
                 >
                   {candidateName(r)}
                 </Link>
-                <CandidateFlags row={r} />
+                <CandidateFlags row={r} showConsent={r.archived || r.currentStatus === "on_hold" || r.currentStatus === "rejected"} />
               </p>
               <p className="truncate text-[11px] text-muted-foreground">
                 <span className="font-mono">{r.code}</span>
@@ -216,8 +216,9 @@ export function CandidatesView({
   const filters: FilterDef[] = useMemo(
     () => [
       { key: "status", title: "Status", options: CANDIDATE_STATUSES.map((s) => ({ value: s.value, label: s.label })) },
-      { key: "position", title: "Position", options: options.positions.map((p) => ({ value: p, label: p })) },
-      { key: "department", title: "Department", options: options.departments.map((d) => ({ value: d, label: d })) },
+      // Typed text may hold commas, which the URL uses between values, so these values are encoded.
+      { key: "position", title: "Position", options: options.positions.map((p) => ({ value: encodeURIComponent(p), label: p })) },
+      { key: "department", title: "Department", options: options.departments.map((d) => ({ value: encodeURIComponent(d), label: d })) },
       { key: "availability", title: "Availability", options: AVAILABILITY.map((a) => ({ value: a.value, label: a.label })) },
       {
         key: "opening",
@@ -305,7 +306,6 @@ export function CandidatesView({
         onRowClick={(r) => router.push(PROFILE(r.id))}
         renderMobileRow={(r) => <CandidateMobileCard row={r} canEdit={canEdit} />}
         rowClassName={(r) => (r.archived || r.anonymised ? "bg-muted/20" : undefined)}
-        initialHidden={["availability"]}
         toolbarActions={
           <>
             <DateRangeFilter label="Interview date" from={ifrom} to={ito} onChange={(r) => url.set({ ifrom: r.from, ito: r.to })} />

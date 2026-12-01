@@ -41,6 +41,15 @@ const MAX_FILTER_VALUES = 50;
 
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
+/** Position and department filter values are URI-encoded by the list (typed text may hold commas). */
+function decoded(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 /** "yyyy-mm-dd" that is a real calendar day, else null. */
 function dayParam(value: string): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -127,9 +136,9 @@ export function candidateQuery(params: CandidateListParams, now: Date = new Date
 
   const statuses = values("status").filter((s) => STATUS_VALUES.has(s));
   if (statuses.length) and.push({ statuses: { $in: statuses } });
-  const positions = values("position").map((p) => p.slice(0, RECRUITMENT_LIMITS.position));
+  const positions = values("position").map((p) => decoded(p).slice(0, RECRUITMENT_LIMITS.position));
   if (positions.length) and.push({ positions: { $in: positions } });
-  const departments = values("department").map((d) => d.slice(0, RECRUITMENT_LIMITS.department));
+  const departments = values("department").map((d) => decoded(d).slice(0, RECRUITMENT_LIMITS.department));
   if (departments.length) and.push({ departments: { $in: departments } });
   const availability = values("availability").filter((a) => AVAILABILITY_VALUES.has(a));
   if (availability.length) and.push({ availability: { $in: availability } });

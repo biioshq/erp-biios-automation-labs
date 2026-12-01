@@ -105,7 +105,7 @@ function toDoc(e: AuditEntry, ctx: Context, at: Date) {
   const actor = e.actor ?? ctx.actor ?? SYSTEM_ACTOR;
   const source = e.source ?? ctx.source ?? "manual";
   // A record made by an import is "Imported", whichever form it went through.
-  const action: AuditAction = e.action === "created" && source !== "manual" && source !== "recurring" && source !== "system" ? "imported" : e.action;
+  const action: AuditAction = e.action === "created" && source !== "manual" && source !== "recurring" && source !== "system" && source !== "careers_form" ? "imported" : e.action;
   const changes = (e.changes ?? []).slice(0, MAX_CHANGES).map((c) => ({ field: cut(c.field, 60), from: auditValue(c.from), to: auditValue(c.to) }));
   const actorId = oidOrUndefined(actor.id ?? undefined);
   return {

@@ -85,7 +85,7 @@ export async function submitApplication(input: Submission): Promise<void> {
 
   // i. The same form sent again (a double click, a retry after a lost answer): nothing more to do.
   // Two copies arriving at the same moment are caught by the unique submissionId index below.
-  if (await CandidateApplication.exists({ submissionId: data.submissionId })) return;
+  if (await CandidateApplication.exists({ $or: [{ submissionId: data.submissionId }, { "resubmissions.submissionId": data.submissionId }] })) return;
 
   const stored: string[] = [];
   let createdId: Types.ObjectId | null = null;
@@ -178,13 +178,18 @@ export async function submitApplication(input: Submission): Promise<void> {
       .sort({ appliedAt: -1, _id: -1 })
       .lean();
     if (inProgress) {
-      await CandidateApplication.updateOne(
-        { _id: inProgress._id },
+      // Only once per form load: a retried send of the same form matches nothing and its files are dropped.
+      const added = await CandidateApplication.updateOne(
+        { _id: inProgress._id, "resubmissions.submissionId": { $ne: data.submissionId } },
         {
-          $push: { resubmissions: { at: now, note: "Sent the application form again", files: storedIds } },
+          $push: { resubmissions: { at: now, note: "Sent the application form again", files: storedIds, submissionId: data.submissionId } },
           $addToSet: { documents: { $each: storedIds } },
         },
       );
+      if (added.modifiedCount === 0) {
+        for (const id of stored.splice(0)) await removeFile(id).catch((e) => logFailure("cleanup (file)", e));
+        return;
+      }
       application = { id: inProgress._id, resubmitted: true };
     } else {
       try {

@@ -206,6 +206,8 @@ const candidateApplicationSchema = new Schema(
           at: { type: Date, required: true },
           note: { type: String, trim: true, maxlength: 300 },
           files: [{ type: Schema.Types.ObjectId, ref: "File" }],
+          /** The form load that sent it, so a retried send adds nothing. */
+          submissionId: { type: String, maxlength: 64 },
         },
         { _id: false },
       ),

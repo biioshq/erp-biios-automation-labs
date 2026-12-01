@@ -484,7 +484,9 @@ function HistoryBlock({ application: a }: { application: ApplicationView }) {
                   {formatDateTimeIST(h.at)}
                   {h.byName ? ` · ${h.byName}` : ""}
                 </p>
-                {h.remarks ? <p className="text-sm whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]">{h.remarks}</p> : null}
+                {h.remarks && (h.from || h.remarks !== receivedLabel(a.source)) ? (
+                  <p className="text-sm whitespace-pre-line text-muted-foreground [overflow-wrap:anywhere]">{h.remarks}</p>
+                ) : null}
                 {h.from ? <span className="sr-only">{`${statusLabel(h.from)} to ${statusLabel(h.to)}`}</span> : null}
               </div>
             </li>

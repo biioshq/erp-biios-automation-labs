@@ -10,7 +10,6 @@ import { entityHistory } from "@/features/finance/audit/queries";
 import { endOfDayIST } from "@/lib/dates";
 import { formatDateTime } from "@/lib/format";
 import {
-  APPLICATION_SOURCES,
   CANDIDATE_STATUSES,
   CLOSED_RETENTION_MONTHS,
   COMMUNICATION_METHODS,
@@ -78,7 +77,6 @@ export function retentionDueSince(
 }
 
 const methodLabel = (m: string) => COMMUNICATION_METHODS.find((x) => x.value === m)?.label ?? m;
-const sourceLabel = (s: string) => APPLICATION_SOURCES.find((x) => x.value === s)?.label ?? s;
 
 
 const sameName = (a: string, b: string) => a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
@@ -253,7 +251,7 @@ function buildActivity(
         kind: h.from ? "status" : "received",
         at: h.at,
         title: h.from ? `${a.position}: ${statusName(h.from)} to ${statusName(h.to)}` : `${receivedLabel(a.source)}: ${a.position}`,
-        detail: h.remarks ?? (h.from ? null : `Source: ${sourceLabel(a.source)}`),
+        detail: h.remarks && (h.from || h.remarks !== receivedLabel(a.source)) ? h.remarks : null,
         byName: h.byName,
         changes: [],
       });

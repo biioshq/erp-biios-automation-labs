@@ -259,7 +259,7 @@ export function OpeningsView({
         searchPlaceholder="Search title, department, code…"
         getRowId={(r) => r.id}
         renderMobileRow={(r) => <OpeningMobileCard row={r} menu={menu(r)} linked={canSeeCandidates} />}
-        initialHidden={data.view === "open" ? ["closedAt"] : []}
+        initialHidden={["closedAt"]}
         emptyState={emptyState}
       />
 

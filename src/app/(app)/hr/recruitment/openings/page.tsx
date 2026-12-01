@@ -32,7 +32,6 @@ export default async function JobOpeningsPage({ searchParams }: PageProps<"/hr/r
     editId ? getOpening(editId) : Promise.resolve(null),
   ]);
   const s = data.summary;
-  const canSeeCandidates = can(user, "hr.candidates:view");
 
   return (
     <Page>
@@ -62,22 +61,14 @@ export default async function JobOpeningsPage({ searchParams }: PageProps<"/hr/r
           icon={CalendarPlus}
           tone="info"
           value={formatNumber(s.applicationsThisMonth)}
-          hint="Through openings and general applications"
+          hint="Every application recorded this month"
         />
         <StatCard
           label="New applications waiting"
           icon={Inbox}
           tone={s.newWaiting > 0 ? "warning" : "default"}
           value={formatNumber(s.newWaiting)}
-          hint={
-            canSeeCandidates && s.newWaiting > 0 ? (
-              <Link href="/hr/recruitment?status=new" className="hover:underline">
-                On open openings, not reviewed yet
-              </Link>
-            ) : (
-              "On open openings, not reviewed yet"
-            )
-          }
+          hint="On open openings, not reviewed yet"
         />
       </StatGrid>
 

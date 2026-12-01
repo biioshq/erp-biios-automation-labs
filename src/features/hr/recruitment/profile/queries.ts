@@ -33,7 +33,7 @@ import type {
   OpeningOption,
   SubmittedDifference,
 } from "./types";
-import { COMMUNICATION_LOGGED, receivedLabel } from "./types";
+import { COMMUNICATION_LOGGED, INTERVIEW_BOOKED, receivedLabel } from "./types";
 
 /**
  * Reading one candidate for the profile page: the person, every application (newest first) with its
@@ -62,13 +62,13 @@ export function retentionDueSince(
     allClosed?: boolean | null;
     consent?: { futureConsideration?: boolean | null } | null;
     lastActivityAt?: Date | null;
-    lastAppliedAt?: Date | null;
     createdAt?: Date | null;
   },
   now: Date = new Date(),
 ): Date | null {
   if (candidate.anonymisedAt) return null;
-  const last = candidate.lastActivityAt ?? candidate.lastAppliedAt ?? candidate.createdAt;
+  // Same rule as the candidates list's "Due for review" filter: last activity, else when the profile was added.
+  const last = candidate.lastActivityAt ?? candidate.createdAt;
   if (!last) return null;
   const consented = Boolean(candidate.consent?.futureConsideration);
   if (!consented && !candidate.allClosed) return null;
@@ -139,7 +139,8 @@ export async function getCandidateProfile(id: string, user: SessionUser): Promis
       source: a.source as ApplicationSource,
       status: a.status as CandidateStatus,
       statusChangedAt: iso(a.statusChangedAt),
-      matchedBy: (a.matchedBy as "email" | "phone" | null | undefined) ?? null,
+      // Nobody can check an anonymised profile against the person any more.
+      matchedBy: candidate.anonymisedAt ? null : ((a.matchedBy as "email" | "phone" | null | undefined) ?? null),
       submitted: submitted
         ? { name: text(submitted.name), email: text(submitted.email), phone: text(submitted.phone), location: text(submitted.location) }
         : null,
@@ -280,9 +281,11 @@ function buildActivity(
     });
   }
   for (const r of history) {
-    // Status changes, new applications and new communications are listed from the records themselves (with remarks).
-    if (r.action === "status_changed" || r.action === "applied") continue;
-    if (r.note?.startsWith(COMMUNICATION_LOGGED)) continue;
+    // Status changes, new applications, interviews booked and communications are listed from the records
+    // themselves (with remarks). A form sent again for an application in progress has no record of its own, so it stays.
+    if (r.action === "status_changed" || r.action === "created") continue;
+    if (r.action === "applied" && !r.note?.startsWith("Sent the application form again")) continue;
+    if (r.note?.startsWith(COMMUNICATION_LOGGED) || r.note?.startsWith(INTERVIEW_BOOKED)) continue;
     items.push({
       id: `a:${r.id}`,
       kind: "audit",

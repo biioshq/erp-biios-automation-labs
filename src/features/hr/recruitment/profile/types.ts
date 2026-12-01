@@ -134,6 +134,9 @@ export type CandidateProfile = {
 /** The start of the audit note written when a communication is logged; the activity feed shows the entry itself instead. */
 export const COMMUNICATION_LOGGED = "Communication logged";
 
+/** The start of the audit note written when an interview is booked from the profile; the feed shows the interview itself. */
+export const INTERVIEW_BOOKED = "Interview booked";
+
 /** What the first status entry of an application says, by how it came in. */
 export function receivedLabel(source: ApplicationSource | string): string {
   if (source === "careers_form") return "Application received";

@@ -25,7 +25,7 @@ import {
   newApplicationSchema,
 } from "../schemas";
 import { actorOf, candidateAuditLabel, findExistingCandidate, refreshCandidate } from "../server";
-import { COMMUNICATION_LOGGED } from "./types";
+import { COMMUNICATION_LOGGED, INTERVIEW_BOOKED } from "./types";
 
 /**
  * Everything HR does on one candidate's profile: details, consent, interviews, remarks, documents,
@@ -254,7 +254,7 @@ export const saveInterview = defineAction(
       for (const [key, value] of Object.entries(optional)) if (value !== undefined && value !== null) interview[key] = value;
       await CandidateApplication.updateOne({ _id: application._id }, { $push: { interviews: interview } });
       changes = [{ field: "interviewAt", from: null, to: formatDateTime(scheduledAt) }];
-      note = `Interview booked on the application for ${application.position}`;
+      note = `${INTERVIEW_BOOKED} on the application for ${application.position}`;
     }
     await refreshCandidate(application.candidate, { activity: true, now });
     await audit({ action: "edited", entity: entityOf(candidate), changes, note });

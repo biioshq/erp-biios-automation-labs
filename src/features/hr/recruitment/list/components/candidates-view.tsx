@@ -37,10 +37,10 @@ function StopRowClick({ children, className }: { children: React.ReactNode; clas
 
 /** The status of the latest application: a dropdown to change it, or just the badge. */
 function StatusCell({ row, canEdit }: { row: CandidateRow; canEdit: boolean }) {
-  if (!row.latest || row.anonymised) return <CandidateStatusBadge status={row.currentStatus} />;
+  if (!row.latest || row.anonymised || !canEdit) return <CandidateStatusBadge status={row.latest?.status ?? row.currentStatus} />;
   return (
     <StopRowClick className="inline-flex">
-      <StatusMenu applicationId={row.latest.id} status={row.latest.status} position={row.latest.position} canEdit={canEdit} />
+      <StatusMenu applicationId={row.latest.id} status={row.latest.status} position={row.latest.position} canEdit />
     </StopRowClick>
   );
 }

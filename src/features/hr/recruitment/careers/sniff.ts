@@ -24,9 +24,10 @@ const extensionOf = (name: string) => /\.([a-z0-9]{1,8})$/i.exec(name.trim())?.[
 /** The kind of file, or null when it is none of the kinds the form takes. */
 export function sniffFile(bytes: Uint8Array, name: string): SniffedKind | null {
   const ext = extensionOf(name);
-  if (startsWith(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return "pdf"; // %PDF-
-  if (startsWith(bytes, [0xff, 0xd8, 0xff])) return "jpeg";
-  if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47])) return "png";
+  // The name must agree with the bytes too, so a file is never stored under a misleading name.
+  if (startsWith(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) return ext === "pdf" ? "pdf" : null; // %PDF-
+  if (startsWith(bytes, [0xff, 0xd8, 0xff])) return ext === "jpg" || ext === "jpeg" ? "jpeg" : null;
+  if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47])) return ext === "png" ? "png" : null;
   if (startsWith(bytes, [0x50, 0x4b, 0x03, 0x04])) {
     // A .docx is a zip whose parts sit under word/; any other zip (xlsx, pptx, archives) is refused.
     if (ext !== "docx") return null;

@@ -1,11 +1,12 @@
 import "server-only";
 
 import { Types } from "mongoose";
-import { Candidate, CandidateApplication, JobOpening, PublicRateBucket, type CandidateDoc } from "@/server/models";
+import { Candidate, CandidateApplication, JobOpening, type CandidateDoc } from "@/server/models";
 import { nextNumber } from "@/server/services/numbering";
 import { createNotification } from "@/server/services/notifications";
 import { audit } from "@/server/audit";
-import { isDuplicateKeyError } from "@/server/errors";
+import { AppError, isDuplicateKeyError } from "@/server/errors";
+import { UploadError } from "@/server/storage";
 import { removeFile, storeBuffer } from "@/features/files/server";
 import { fromDateInput } from "@/lib/dates";
 import { CLOSED_STATUSES, emailKeyOf, phoneKeyOf } from "@/lib/recruitment";
@@ -50,16 +51,19 @@ export async function findOpeningForApplication(slug: string): Promise<OpeningFo
   return { id: doc._id, title: doc.title, department: doc.department || null };
 }
 
-/** How long a submission id is remembered (a retry of the same form within this time adds nothing). */
-const SUBMISSION_MEMORY_MS = 7 * 24 * 60 * 60 * 1000;
 const FORM_ACTOR = "Application form";
 
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** Logs a failure without personal data: the step, the error's name and code only (Mongo errors repeat values). */
-function logFailure(step: string, error: unknown) {
-  const e = error as { name?: string; code?: unknown } | null;
-  console.error(`[careers] application ${step} failed`, { name: e?.name ?? typeof error, code: e?.code ?? null });
+/**
+ * Logs a failure without personal data: the step, the error's name and code (Mongo errors repeat the
+ * values they refused, so their message is left out). Storage and setup errors carry configuration
+ * text only, so their message is logged too: it says what an admin has to fix.
+ */
+export function logFailure(step: string, error: unknown) {
+  const e = error as { name?: string; code?: unknown; message?: string } | null;
+  const message = error instanceof UploadError || error instanceof AppError ? e?.message : undefined;
+  console.error(`[careers] application ${step} failed`, { name: e?.name ?? typeof error, code: e?.code ?? null, ...(message ? { message } : {}) });
 }
 
 type Submission = {
@@ -80,16 +84,8 @@ export async function submitApplication(input: Submission): Promise<void> {
   const expectedJoiningDate = data.expectedJoiningDate ? fromDateInput(data.expectedJoiningDate) : undefined;
 
   // i. The same form sent again (a double click, a retry after a lost answer): nothing more to do.
+  // Two copies arriving at the same moment are caught by the unique submissionId index below.
   if (await CandidateApplication.exists({ submissionId: data.submissionId })) return;
-  // A claim on the submission id also covers resubmissions (which keep no submission id) and two
-  // copies arriving at the same moment: only the first one gets past this.
-  const claimId = `submission:${data.submissionId}`;
-  try {
-    await PublicRateBucket.create({ _id: claimId, count: 1, expiresAt: new Date(now.getTime() + SUBMISSION_MEMORY_MS) });
-  } catch (error) {
-    if (isDuplicateKeyError(error)) return;
-    throw error;
-  }
 
   const stored: string[] = [];
   let createdId: Types.ObjectId | null = null;
@@ -105,7 +101,6 @@ export async function submitApplication(input: Submission): Promise<void> {
         logFailure("cleanup (profile)", error);
       }
     }
-    await PublicRateBucket.deleteOne({ _id: claimId }).catch((error) => logFailure("cleanup (claim)", error));
   };
 
   let candidate: CandidateDoc;

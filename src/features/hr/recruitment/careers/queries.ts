@@ -11,7 +11,7 @@ import type { PublicOpening, PublicOpeningSummary } from "./types";
  * department, location, employment type, description and the slug.
  */
 
-const PUBLIC_FIELDS = { slug: 1, title: 1, department: 1, location: 1, employmentType: 1, description: 1, status: 1 } as const;
+const PUBLIC_FIELDS = { _id: 0, slug: 1, title: 1, department: 1, location: 1, employmentType: 1, description: 1, status: 1 } as const;
 
 /** Slugs are lowercase letters, digits and dashes (openingSlug); anything else cannot be one. */
 const SLUG = /^[a-z0-9][a-z0-9-]{0,139}$/;

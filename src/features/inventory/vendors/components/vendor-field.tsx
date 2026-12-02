@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
+import { useFieldId } from "@/components/forms/fields";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { cleanVendorName, vendorKeyOf, VENDOR_NAME_MAX, type VendorOptions } from "@/lib/vendors";
@@ -55,6 +56,7 @@ export function VendorField<T extends FieldValues>({
   pastNote?: string;
   onSelected?: (name: string | undefined) => void;
 }) {
+  const fieldId = useFieldId(name);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
@@ -185,14 +187,14 @@ export function VendorField<T extends FieldValues>({
 
         return (
           <Field data-invalid={fieldState.invalid || undefined} className={cn("gap-1.5", className)}>
-            <FieldLabel htmlFor={name} className="text-[13px]">
+            <FieldLabel htmlFor={fieldId} className="text-[13px]">
               {label}
             </FieldLabel>
             <Popover open={open} onOpenChange={openChange}>
               <div className="relative">
                 <PopoverTrigger asChild>
                   <Button
-                    id={name}
+                    id={fieldId}
                     ref={(el) => {
                       triggerRef.current = el;
                       field.ref(el);
@@ -247,11 +249,11 @@ export function VendorField<T extends FieldValues>({
                   // Not a <form>: this sits inside the page's form, and React submit events bubble through portals.
                   <div className="space-y-3 p-3" role="group" aria-label="Add new vendor">
                     <div className="space-y-1.5">
-                      <label htmlFor={`${name}-new-vendor`} className="text-[13px] font-medium">
+                      <label htmlFor={`${fieldId}-new-vendor`} className="text-[13px] font-medium">
                         Vendor name
                       </label>
                       <Input
-                        id={`${name}-new-vendor`}
+                        id={`${fieldId}-new-vendor`}
                         ref={draftRef}
                         autoFocus
                         autoComplete="off"
@@ -262,7 +264,7 @@ export function VendorField<T extends FieldValues>({
                         readOnly={saving}
                         aria-busy={saving || undefined}
                         aria-invalid={draftError ? true : undefined}
-                        aria-describedby={`${name}-new-vendor-note`}
+                        aria-describedby={`${fieldId}-new-vendor-note`}
                         onChange={(event) => {
                           setDraft(event.target.value);
                           if (draftError) setDraftError(null);
@@ -276,11 +278,11 @@ export function VendorField<T extends FieldValues>({
                         }}
                       />
                       {draftError ? (
-                        <p id={`${name}-new-vendor-note`} role="alert" className="text-xs text-destructive">
+                        <p id={`${fieldId}-new-vendor-note`} role="alert" className="text-xs text-destructive">
                           {draftError}
                         </p>
                       ) : (
-                        <p id={`${name}-new-vendor-note`} className="text-xs text-muted-foreground">
+                        <p id={`${fieldId}-new-vendor-note`} className="text-xs text-muted-foreground">
                           Saved to your vendor list, so you can pick it on future purchases and items.
                         </p>
                       )}

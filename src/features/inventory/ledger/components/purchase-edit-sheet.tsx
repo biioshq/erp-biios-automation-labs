@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
-import { DateField, FormSection, NumberField, SelectField, TextField, TextareaField } from "@/components/forms/fields";
+import { DateField, FieldIdPrefix, FormSection, NumberField, SelectField, TextField, TextareaField } from "@/components/forms/fields";
 import { formValidation } from "@/components/forms/form-options";
 import { FormSheet, FormSheetBody, FormSheetFooter } from "@/components/shared/form-sheet";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
@@ -446,7 +446,8 @@ function PurchaseEditForm({
   );
 
   return (
-    <>
+    // Its own field ids: the purchase page's form, under this sheet, has fields of the same names.
+    <FieldIdPrefix value="purchase-edit">
       <FormSheetBody>
         <form id={FORM_ID} onSubmit={onSubmit} noValidate className="space-y-5">
           <div className="flex items-start justify-between gap-3 rounded-xl border bg-surface/40 px-4 py-3">
@@ -681,6 +682,6 @@ function PurchaseEditForm({
           ) : null
         }
       />
-    </>
+    </FieldIdPrefix>
   );
 }

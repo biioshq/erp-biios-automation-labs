@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Controller, type Control, type FieldPath, type FieldValues } from "react-hook-form";
 import { CalendarIcon, Check, ChevronsUpDown, Sparkles, TriangleAlert, X } from "lucide-react";
 import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field";
@@ -25,6 +25,18 @@ import { LOW_CONFIDENCE } from "@/lib/ocr";
  *
  * Conventions: dates are "yyyy-mm-dd" strings (IST calendar days), amounts are numbers.
  */
+
+/**
+ * Field ids are the field's name, so a label finds its input. A form shown over another form with
+ * the same field names (an edit sheet over the page's own form) wraps its fields in FieldIdPrefix,
+ * so the two never share an id.
+ */
+const FieldIdPrefixContext = createContext<string | null>(null);
+export const FieldIdPrefix = FieldIdPrefixContext.Provider;
+export function useFieldId(name: string): string {
+  const prefix = useContext(FieldIdPrefixContext);
+  return prefix ? `${prefix}-${name}` : name;
+}
 
 type Base<T extends FieldValues> = {
   control: Control<T>;
@@ -125,6 +137,7 @@ export function TextField<T extends FieldValues>({
   /** e.g. (v) => v.toUpperCase() for GSTIN */
   transform?: (value: string) => string;
 }) {
+  const fieldId = useFieldId(name);
   return (
     <Controller
       control={control}
@@ -137,12 +150,12 @@ export function TextField<T extends FieldValues>({
           description={description}
           error={fieldState.error}
           className={className}
-          htmlFor={name}
+          htmlFor={fieldId}
           invalid={fieldState.invalid}
         >
           <Input
             {...field}
-            id={name}
+            id={fieldId}
             type={type}
             value={(field.value as string | undefined) ?? ""}
             onChange={(e) => field.onChange(transform ? transform(e.target.value) : e.target.value)}
@@ -170,6 +183,7 @@ export function TextareaField<T extends FieldValues>({
   placeholder,
   rows = 3,
 }: Base<T> & { placeholder?: string; rows?: number }) {
+  const fieldId = useFieldId(name);
   return (
     <Controller
       control={control}
@@ -182,12 +196,12 @@ export function TextareaField<T extends FieldValues>({
           description={description}
           error={fieldState.error}
           className={className}
-          htmlFor={name}
+          htmlFor={fieldId}
           invalid={fieldState.invalid}
         >
           <Textarea
             {...field}
-            id={name}
+            id={fieldId}
             rows={rows}
             value={(field.value as string | undefined) ?? ""}
             placeholder={placeholder}
@@ -225,6 +239,7 @@ export function NumberField<T extends FieldValues>({
   step?: number | "any";
   allowNegative?: boolean;
 }) {
+  const fieldId = useFieldId(name);
   return (
     <Controller
       control={control}
@@ -239,7 +254,7 @@ export function NumberField<T extends FieldValues>({
             description={description}
             error={fieldState.error}
             className={className}
-            htmlFor={name}
+            htmlFor={fieldId}
             invalid={fieldState.invalid}
           >
             <InputGroup className={cn(lowConfidence(confidence) && highlightClass)}>
@@ -249,7 +264,7 @@ export function NumberField<T extends FieldValues>({
                 </InputGroupAddon>
               ) : null}
               <InputGroupInput
-                id={name}
+                id={fieldId}
                 name={field.name}
                 ref={field.ref}
                 onBlur={field.onBlur}
@@ -296,6 +311,7 @@ export function SelectField<T extends FieldValues>({
   options,
   clearable,
 }: Base<T> & { placeholder?: string; options: readonly Option[]; clearable?: boolean }) {
+  const fieldId = useFieldId(name);
   return (
     <Controller
       control={control}
@@ -308,7 +324,7 @@ export function SelectField<T extends FieldValues>({
           description={description}
           error={fieldState.error}
           className={className}
-          htmlFor={name}
+          htmlFor={fieldId}
           invalid={fieldState.invalid}
         >
           <div className="flex gap-1">
@@ -318,7 +334,7 @@ export function SelectField<T extends FieldValues>({
               disabled={disabled}
             >
               <SelectTrigger
-                id={name}
+                id={fieldId}
                 ref={field.ref}
                 onBlur={field.onBlur}
                 aria-invalid={fieldState.invalid}
@@ -360,6 +376,7 @@ export function DateField<T extends FieldValues>({
   placeholder = "Pick a date",
   clearable,
 }: Base<T> & { placeholder?: string; clearable?: boolean }) {
+  const fieldId = useFieldId(name);
   const [open, setOpen] = useState(false);
   return (
     <Controller
@@ -376,13 +393,13 @@ export function DateField<T extends FieldValues>({
             description={description}
             error={fieldState.error}
             className={className}
-            htmlFor={name}
+            htmlFor={fieldId}
             invalid={fieldState.invalid}
           >
             <Popover open={open} onOpenChange={setOpen}>
               <PopoverTrigger asChild>
                 <Button
-                  id={name}
+                  id={fieldId}
                   ref={field.ref}
                   type="button"
                   variant="outline"
@@ -461,6 +478,7 @@ export function ComboboxField<T extends FieldValues>({
   clearable?: boolean;
   onSelected?: (value: string | undefined) => void;
 }) {
+  const fieldId = useFieldId(name);
   const [open, setOpen] = useState(false);
   return (
     <Controller
@@ -476,13 +494,13 @@ export function ComboboxField<T extends FieldValues>({
             description={description}
             error={fieldState.error}
             className={className}
-            htmlFor={name}
+            htmlFor={fieldId}
             invalid={fieldState.invalid}
           >
             <Popover open={open} onOpenChange={setOpen}>
               <PopoverTrigger asChild>
                 <Button
-                  id={name}
+                  id={fieldId}
                   ref={field.ref}
                   type="button"
                   variant="outline"

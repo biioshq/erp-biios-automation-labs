@@ -122,6 +122,14 @@ export function purchaseAmount(total: number, invoiceTotal: number | null | unde
 /** A tolerance for comparing money in rupees. */
 export const sameMoney = (a: number, b: number) => Math.abs(round2(a) - round2(b)) < 0.005;
 
+/**
+ * Whether a purchase's GST invoice is kept: it needs an invoice number, a GSTIN or a taxable amount.
+ * An HSN/SAC or a date alone is not an invoice, and is not saved.
+ */
+export function hasPurchaseInvoice(g: { invoiceNumber?: string | null; gstin?: string | null; taxableAmount?: number | null } | null | undefined) {
+  return Boolean(g && ((g.invoiceNumber ?? "").trim() || (g.gstin ?? "").trim() || round2(g.taxableAmount ?? 0) > 0));
+}
+
 type InvoiceMoney = { taxableAmount?: number | null; cgst?: number | null; sgst?: number | null; igst?: number | null; cess?: number | null };
 
 /** Whether two GST invoices carry the same amounts (missing, empty and zero alike; no invoice counts as all zero). */

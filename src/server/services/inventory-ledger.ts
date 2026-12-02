@@ -542,9 +542,11 @@ export async function editPurchase(rawInput: EditPurchaseInput) {
       const d = plan.quantityDelta;
       const costChanged = d !== 0 || !sameMoney(plan.valueDelta, 0);
       if (before.archivedAt && costChanged) {
-        throw new AppError(`${before.name} is archived. Restore it before changing this purchase's quantity or price.`, "conflict", {
-          quantity: ["The item is archived"],
-        });
+        throw new AppError(
+          `${before.name} is archived, so this purchase's quantity and price stay as saved.`,
+          "conflict",
+          d !== 0 ? { quantity: ["The item is archived"] } : { unitPrice: ["The item is archived"] },
+        );
       }
 
       // The item's last price, purchase date and vendor follow its newest purchase (by date, then as recorded).

@@ -103,7 +103,9 @@ function MovementMobileRow({ m }: { m: MovementRow }) {
         <MovementTypeBadge type={m.type} />
         <span className="flex items-center gap-1">
           <span className="tabular text-xs whitespace-nowrap text-muted-foreground">{formatDate(m.date)}</span>
-          {editable(m) ? <PurchaseEditButton movementId={m.id} itemName={m.item.name} className="-my-2 -mr-2" /> : null}
+          {editable(m) ? (
+            <PurchaseEditButton movementId={m.id} itemName={m.item.name} description={`${formatNumber(m.quantity)} ${m.item.unit} on ${formatDate(m.date)}`} className="-my-2 -mr-2" />
+          ) : null}
         </span>
       </div>
       <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
@@ -247,7 +249,14 @@ export function MovementsView({
               enableHiding: false,
               enableSorting: false,
               cell: ({ row }) =>
-                editable(row.original) ? <PurchaseEditButton movementId={row.original.id} itemName={row.original.item.name} className="-my-1" /> : null,
+                editable(row.original) ? (
+                  <PurchaseEditButton
+                    movementId={row.original.id}
+                    itemName={row.original.item.name}
+                    description={`${formatNumber(row.original.quantity)} ${row.original.item.unit} on ${formatDate(row.original.date)}`}
+                    className="-my-1"
+                  />
+                ) : null,
             } satisfies ColumnDef<MovementRow>,
           ]
         : []),

@@ -302,7 +302,9 @@ export function ItemDetailView({
                   <div className="flex items-center justify-between gap-3">
                     <span className="flex min-w-0 items-center gap-1">
                       <MovementTypeBadge type={m.type} />
-                      {canEditPurchases && m.type === "purchase" ? <PurchaseEditButton movementId={m.id} itemName={item.name} className="-my-2" /> : null}
+                      {canEditPurchases && m.type === "purchase" ? (
+                        <PurchaseEditButton movementId={m.id} itemName={item.name} description={`${formatNumber(m.quantity)} ${unit} on ${formatDate(m.date)}`} className="-my-2" />
+                      ) : null}
                     </span>
                     <span
                       className={cn(
@@ -376,7 +378,9 @@ export function ItemDetailView({
                       <TableCell className={cn("max-w-32 truncate py-2.5 text-muted-foreground", !canEditPurchases && "pr-5")}>{m.user ?? "-"}</TableCell>
                       {canEditPurchases ? (
                         <TableCell className="py-1.5 pr-5 text-right">
-                          {m.type === "purchase" ? <PurchaseEditButton movementId={m.id} itemName={item.name} /> : null}
+                          {m.type === "purchase" ? (
+                            <PurchaseEditButton movementId={m.id} itemName={item.name} description={`${formatNumber(m.quantity)} ${unit} on ${formatDate(m.date)}`} />
+                          ) : null}
                         </TableCell>
                       ) : null}
                     </TableRow>
@@ -448,7 +452,9 @@ export function ItemDetailView({
                         </span>
                         <span className="flex shrink-0 items-center gap-1">
                           <Money value={p.unitCost} className="font-medium" />
-                          {canEditPurchases ? <PurchaseEditButton movementId={p.id} itemName={item.name} className="-my-1 -mr-2" /> : null}
+                          {canEditPurchases ? (
+                            <PurchaseEditButton movementId={p.id} itemName={item.name} description={`${formatNumber(p.quantity)} ${unit} on ${formatDate(p.date)}`} className="-my-1 -mr-2" />
+                          ) : null}
                         </span>
                       </li>
                     ))}

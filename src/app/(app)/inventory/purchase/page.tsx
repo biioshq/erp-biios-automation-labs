@@ -6,7 +6,7 @@ import { VENDOR_ADD_PERMISSIONS } from "@/features/inventory/vendors/permissions
 import { getLastPurchases, getLedgerItems, getRecentOperations } from "@/features/inventory/ledger/queries";
 import { PurchaseView } from "@/features/inventory/ledger/components/purchase-view";
 import { RecentOperations } from "@/features/inventory/ledger/components/recent-operations";
-import { PurchaseEditFromLink } from "@/features/inventory/ledger/components/purchase-edit-button";
+import { PurchaseEditFromLink, PurchaseEditHost } from "@/features/inventory/ledger/components/purchase-edit-button";
 import { can, requireUser } from "@/server/auth/session";
 import { NoAccess } from "@/components/shared/no-access";
 
@@ -34,16 +34,19 @@ export default async function PurchaseStockPage({ searchParams }: PageProps<"/in
         title="Purchase stock"
         description="Record stock you bought. Quantity goes into available stock and the average cost is updated. A GST invoice adds to your input credit."
       />
-      <PurchaseView
-        key={`${one(sp.item) ?? ""}:${one(sp.quantity) ?? ""}`}
-        items={items}
-        lastPurchases={lastPurchases}
-        vendorOptions={vendorOptions}
-        canAddVendor={VENDOR_ADD_PERMISSIONS.some((p) => can(user, p))}
-        defaultItemId={one(sp.item)}
-        defaultQuantity={Number.isFinite(quantity) && quantity > 0 ? quantity : undefined}
-        recent={<RecentOperations title="Recent purchases" type="purchase" operations={recent} emptyText="No purchases yet. The first one you record shows up here." />}
-      />
+      {/* One edit sheet for the page: a refresh that drops a row from Recent purchases keeps an open edit. */}
+      <PurchaseEditHost>
+        <PurchaseView
+          key={`${one(sp.item) ?? ""}:${one(sp.quantity) ?? ""}`}
+          items={items}
+          lastPurchases={lastPurchases}
+          vendorOptions={vendorOptions}
+          canAddVendor={VENDOR_ADD_PERMISSIONS.some((p) => can(user, p))}
+          defaultItemId={one(sp.item)}
+          defaultQuantity={Number.isFinite(quantity) && quantity > 0 ? quantity : undefined}
+          recent={<RecentOperations title="Recent purchases" type="purchase" operations={recent} emptyText="No purchases yet. The first one you record shows up here." />}
+        />
+      </PurchaseEditHost>
       {/* ?edit=<purchase id> opens that purchase's edit sheet. */}
       <Suspense fallback={null}>
         <PurchaseEditFromLink />

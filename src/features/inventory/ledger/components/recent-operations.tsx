@@ -67,7 +67,14 @@ export function RecentOperations({
                 <time dateTime={op.date} title={formatDate(op.date)} className="hidden w-24 text-xs text-muted-foreground sm:block">
                   {formatRelative(op.date)}
                 </time>
-                {type === "purchase" && op.item.id ? <PurchaseEditButton movementId={op.id} itemName={op.item.name} className="-my-1 -mr-2" /> : null}
+                {type === "purchase" && op.item.id ? (
+                  <PurchaseEditButton
+                    movementId={op.id}
+                    itemName={op.item.name}
+                    description={`${formatNumber(op.quantity)} ${op.item.unit} on ${formatDate(op.date)}`}
+                    className="-my-1 -mr-2"
+                  />
+                ) : null}
               </div>
             </li>
           ))}

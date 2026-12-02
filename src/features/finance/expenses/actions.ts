@@ -10,7 +10,7 @@ import { can, getCurrentUser, type SessionUser } from "@/server/auth/session";
 import { assertExpenseCategoryAllowed } from "@/server/expense-categories";
 import { fromDateInput, toDateInput } from "@/lib/dates";
 import { formatCurrency, formatDate, round2 } from "@/lib/format";
-import { gstGrandTotal, totalTax } from "@/lib/gst";
+import { gstGrandTotal, keepsGst } from "@/lib/gst";
 import { unmatchHint } from "@/features/finance/bank-statements/line-href";
 import { expenseFormSchema, expenseIdSchema, resolvePaymentMode, type ExpenseFormValues } from "./schemas";
 import { getExpense } from "./queries";
@@ -25,7 +25,7 @@ const REVALIDATE: [string, "layout"][] = [["/finance", "layout"]];
 function toDocument(v: ExpenseFormValues) {
   const g = v.gst;
   // Tax typed without a GSTIN or invoice number is still input tax, so it keeps the GST block.
-  const hasGst = Boolean(g.gstin || g.invoiceNumber || (g.taxableAmount ?? 0) > 0 || totalTax(g) > 0);
+  const hasGst = keepsGst(g);
   return {
     vendor: v.vendor,
     vendorAddress: v.vendorAddress,

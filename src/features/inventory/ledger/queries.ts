@@ -2,7 +2,7 @@ import "server-only";
 
 import { Types } from "mongoose";
 import { connectDB } from "@/server/db";
-import { Expense, FileModel, InventoryAllocation, InventoryItem, InventoryMovement, Project } from "@/server/models";
+import { BankAccount, Expense, FileModel, InventoryAllocation, InventoryItem, InventoryMovement, Project } from "@/server/models";
 import { purchaseVendorShown } from "@/server/services/inventory-ledger";
 import { toDateInput } from "@/lib/dates";
 import { isOpeningOnHand } from "@/lib/inventory-opening";
@@ -190,6 +190,8 @@ export async function getPurchaseEdit(movementId: string): Promise<PurchaseEditR
   ]);
   if (!item) return null;
   const opening = isOpeningOnHand(movement);
+  const archived = Boolean(item.archivedAt);
+  const account = expense?.account ? await BankAccount.findById(expense.account, { name: 1 }).lean() : null;
   const explicit = Boolean(expense && Array.isArray(expense.payments));
   const bankMatched = Boolean(expense && !explicit && expense.bankTransaction);
   const paid = expense && explicit ? round2((expense.payments ?? []).reduce((sum, p) => sum + (p.amount ?? 0), 0)) : 0;
@@ -208,6 +210,7 @@ export async function getPurchaseEdit(movementId: string): Promise<PurchaseEditR
       unexpensedQty: typeof item.unexpensedQty === "number" ? item.unexpensedQty : null,
       unexpensedValue: typeof item.unexpensedValue === "number" ? item.unexpensedValue : null,
       minStock: item.minStock ?? 0,
+      archived,
     },
     quantity: movement.quantity,
     unitPrice: movement.unitCost ?? 0,
@@ -229,8 +232,10 @@ export async function getPurchaseEdit(movementId: string): Promise<PurchaseEditR
       : null,
     note: movement.note ?? "",
     lowestBalance: typeof span[0]?.lowest === "number" ? span[0].lowest : null,
-    lockedCost: opening || !expense,
-    lockedCostReason: opening
+    lockedCost: opening || !expense || archived,
+    lockedCostReason: archived
+      ? `${item.name} is archived, so this purchase's quantity and price stay as saved. Its vendor, date, payment mode, invoice and note can still be corrected.`
+      : opening
       ? "Opening stock entered as already on hand: no expense was booked for it, so its quantity and price stay. Use Adjust stock on the item to correct the count."
       : !expense
         ? "This purchase was saved with no cost, so it booked no expense and its quantity and price stay. Use Adjust stock on the item to correct the count."
@@ -248,6 +253,8 @@ export async function getPurchaseEdit(movementId: string): Promise<PurchaseEditR
             : explicit
               ? `Payments are recorded against ${expense.number}, so its payment mode stays. Change the payments in Expenses.`
               : null,
+          accountName: account?.name ?? null,
+          explicitPayments: explicit,
         }
       : null,
     receipt: receipt ? { id: String(receipt._id), name: receipt.name } : null,

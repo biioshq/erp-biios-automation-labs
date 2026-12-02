@@ -146,6 +146,8 @@ export type PurchaseEditRecord = {
     unexpensedQty: number | null;
     unexpensedValue: number | null;
     minStock: number;
+    /** Archived: its quantity and price stay (lockedCost). */
+    archived: boolean;
   };
   quantity: number;
   unitPrice: number;
@@ -182,6 +184,10 @@ export type PurchaseEditRecord = {
     /** Already paid (recorded payments); the amount can't go below it. */
     paid: number;
     lockReason: string | null;
+    /** The account it is paid from when one was chosen, by name (a new payment mode moves it to that mode's default). */
+    accountName: string | null;
+    /** Payments are recorded against it (its payment mode and account stay). */
+    explicitPayments: boolean;
   } | null;
   /** Shown read-only: the receipt kept with the purchase. */
   receipt: { id: string; name: string } | null;

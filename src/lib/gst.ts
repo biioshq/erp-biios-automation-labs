@@ -31,6 +31,11 @@ export function totalTax(g: { cgst?: number | null; sgst?: number | null; igst?:
   return round2((g.cgst ?? 0) + (g.sgst ?? 0) + (g.igst ?? 0) + (g.cess ?? 0));
 }
 
+/** Whether an expense's GST section is kept: it needs a GSTIN, an invoice number, a taxable value or tax. */
+export function keepsGst(g: { gstin?: string | null; invoiceNumber?: string | null; taxableAmount?: number | null; cgst?: number | null; sgst?: number | null; igst?: number | null; cess?: number | null }) {
+  return Boolean(g.gstin || g.invoiceNumber || (g.taxableAmount ?? 0) > 0 || totalTax(g) > 0);
+}
+
 export type GstIssue = { field: "igst" | "cgst" | "sgst" | "taxableAmount"; message: string };
 
 /**

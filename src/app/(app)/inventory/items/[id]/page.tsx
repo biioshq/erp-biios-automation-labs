@@ -5,6 +5,7 @@ import { getVendorOptions } from "@/features/inventory/vendors/server";
 import { VENDOR_ADD_PERMISSIONS } from "@/features/inventory/vendors/permissions";
 import { getItemDetail, getItemSubcategories } from "@/features/inventory/items/queries";
 import { ItemDetailView } from "@/features/inventory/items/components/item-detail";
+import { PurchaseEditHost } from "@/features/inventory/ledger/components/purchase-edit-button";
 import { can, getCurrentUser, requireUser } from "@/server/auth/session";
 import { NoAccess } from "@/components/shared/no-access";
 
@@ -30,13 +31,15 @@ export default async function ItemPage({ params }: PageProps<"/inventory/items/[
   ]);
   if (!item) notFound();
   return (
-    <ItemDetailView
-      item={item}
-      categories={categories}
-      vendorOptions={vendorOptions}
-      canAddVendor={VENDOR_ADD_PERMISSIONS.some((p) => can(user, p))}
-      canEditPurchases={can(user, "inventory.purchase:edit")}
-      subcategories={subcategories}
-    />
+    <PurchaseEditHost>
+      <ItemDetailView
+        item={item}
+        categories={categories}
+        vendorOptions={vendorOptions}
+        canAddVendor={VENDOR_ADD_PERMISSIONS.some((p) => can(user, p))}
+        canEditPurchases={can(user, "inventory.purchase:edit")}
+        subcategories={subcategories}
+      />
+    </PurchaseEditHost>
   );
 }

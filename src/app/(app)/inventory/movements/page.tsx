@@ -10,6 +10,7 @@ import { getInventoryItemOptions, getProjectOptions } from "@/server/lookups";
 import { listMovements } from "@/features/inventory/movements/queries";
 import { MOVEMENT_FILTER_KEYS, MOVEMENT_SORT_KEYS } from "@/features/inventory/movements/schemas";
 import { MovementsView } from "@/features/inventory/movements/components/movements-view";
+import { PurchaseEditHost } from "@/features/inventory/ledger/components/purchase-edit-button";
 import { can, requireUser } from "@/server/auth/session";
 import { NoAccess } from "@/components/shared/no-access";
 
@@ -95,11 +96,13 @@ export default async function MovementsPage({ searchParams }: PageProps<"/invent
           />
         </Link>
       </StatGrid>
-      <MovementsView
-        data={data}
-        projects={projects.map((p) => ({ value: p.value, label: p.label }))}
-        items={items.map((i) => ({ value: i.value, label: `${i.label} (${i.sku})` }))}
-      />
+      <PurchaseEditHost>
+        <MovementsView
+          data={data}
+          projects={projects.map((p) => ({ value: p.value, label: p.label }))}
+          items={items.map((i) => ({ value: i.value, label: `${i.label} (${i.sku})` }))}
+        />
+      </PurchaseEditHost>
     </Page>
   );
 }

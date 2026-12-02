@@ -17,14 +17,14 @@ import { Money } from "@/components/shared/money";
 import { applyFieldErrors } from "@/lib/action-result";
 import { PAYMENT_METHODS, labelOf, type PaymentMethod } from "@/lib/constants";
 import { emitDataChanged } from "@/lib/events";
-import { formatCurrency, formatDate, formatNumber, round2 } from "@/lib/format";
+import { formatCurrency, formatDate, round2 } from "@/lib/format";
 import { gstGrandTotal, isInterState, splitGst } from "@/lib/gst";
 import { EMPTY_VENDOR_OPTIONS, type VendorOptions } from "@/lib/vendors";
 import { GST_RATES } from "@/config/company";
 import { VendorField } from "@/features/inventory/vendors/components/vendor-field";
 import { getPurchaseEditVendorOptions } from "@/features/inventory/movements/actions";
 import { editPurchaseAction, getPurchaseForEdit } from "../actions";
-import { editedPurchaseAmount, planPurchaseEdit, roundPrice, roundQty, sameMoney } from "../purchase-edit";
+import { editedPurchaseAmount, hasPurchaseInvoice, planPurchaseEdit, roundPrice, roundQty, sameMoney } from "../purchase-edit";
 import {
   DEFAULT_PURCHASE_PAYMENT_METHOD,
   PURCHASE_PAYMENT_METHODS,
@@ -276,10 +276,15 @@ function changesOf(record: PurchaseEditRecord, values: PurchaseEditValues, expen
   if (values.date !== record.date) lines.push(`Purchase date: ${formatDate(record.date)} to ${formatDate(values.date)}`);
   if (record.expense && values.paymentMethod !== record.paymentMethod) {
     lines.push(`Payment mode: ${methodLabel(record.paymentMethod)} to ${methodLabel(values.paymentMethod)}`);
+    // The server moves the expense to the new mode's default account (as on a new purchase).
+    if (record.expense.accountName && !record.expense.explicitPayments) {
+      lines.push(`Paid from: ${record.expense.accountName} to the default account for ${methodLabel(values.paymentMethod)}`);
+    }
   }
 
+  // The invoice as it will be saved: one with no number, GSTIN or taxable amount is not kept.
   const before = normalInvoice(record.invoice);
-  const after = normalInvoice(values.invoice);
+  const after = normalInvoice(hasPurchaseInvoice(values.invoice) ? values.invoice : null);
   if (!isEmptyInvoice(before) && isEmptyInvoice(after)) {
     lines.push("GST invoice: removed");
   } else {
@@ -331,6 +336,9 @@ function PurchaseEditForm({
   const entered = quantity > 0 && price >= 0;
   const lineTotal = entered ? round2(quantity * price) : 0;
   const taxable = showInvoice ? (invoice?.taxableAmount ?? 0) : 0;
+  // Kept only with a number, GSTIN or taxable amount (as the server decides).
+  const invoicePresent = showInvoice && hasPurchaseInvoice(invoice);
+  const partialInvoice = showInvoice && !invoicePresent && !isEmptyInvoice(normalInvoice(invoice));
   const invoiceSum = gstGrandTotal(invoice ?? {});
   const interState = isInterState(invoice?.gstin);
   // What the expense will be: the GST invoice total when one with a taxable amount is entered, else
@@ -338,7 +346,7 @@ function PurchaseEditForm({
   const expenseAmount = expense
     ? editedPurchaseAmount(
         { amount: expense.amount, quantity: record.quantity, unitCost: record.unitPrice, invoice: record.invoice },
-        { quantity: entered ? quantity : 0, unitCost: entered ? price : 0, invoice: showInvoice ? (invoice ?? null) : null, invoiceTotal: taxable > 0 ? invoiceSum : null },
+        { quantity: entered ? quantity : 0, unitCost: entered ? price : 0, invoice: invoicePresent ? (invoice ?? null) : null, invoiceTotal: invoicePresent && taxable > 0 ? invoiceSum : null },
       )
     : lineTotal;
 
@@ -363,8 +371,13 @@ function PurchaseEditForm({
     sameMoney(record.invoice?.taxableAmount ?? 0, savedTotal);
 
   /** What stops the save besides the form's own checks, and which field it belongs to. */
-  const blocker: { field: "quantity" | "unitPrice"; message: string } | null =
-    plan && !plan.ok
+  const blocker: { field: "quantity" | "unitPrice" | "invoice.invoiceNumber"; message: string } | null =
+    partialInvoice
+      ? {
+          field: "invoice.invoiceNumber",
+          message: "Enter the invoice number, the supplier GSTIN or the taxable amount, or turn the GST invoice off. Without one of them the invoice is not saved.",
+        }
+      : plan && !plan.ok
       ? { field: plan.minQuantity !== undefined ? "quantity" : "unitPrice", message: plan.reason }
       : staleInvoice
         ? {
@@ -421,8 +434,16 @@ function PurchaseEditForm({
   async function save() {
     if (!confirm) return;
     setSaving(true);
-    const result = await editPurchaseAction(confirm.values);
-    setSaving(false);
+    let result: Awaited<ReturnType<typeof editPurchaseAction>>;
+    try {
+      result = await editPurchaseAction(confirm.values);
+    } catch {
+      // Not saved, or not known: the confirmation stays open to try again (a repeat is refused if the first one went through).
+      toast.error("The changes could not be saved. Check your connection and try again.");
+      return false;
+    } finally {
+      setSaving(false);
+    }
     if (!result.ok) {
       applyFieldErrors(result, form.setError);
       const stale = /changed since you opened it/i.test(result.error);
@@ -431,7 +452,7 @@ function PurchaseEditForm({
     }
     const r = result.data;
     toast.success(result.message ?? "Purchase updated", {
-      description: `${r.expenseNumber ? `Expense ${r.expenseNumber} updated too. ` : ""}${r.itemName}: ${formatNumber(r.available)} ${r.unit} in storage.`,
+      description: `${r.expenseNumber ? `Expense ${r.expenseNumber} updated too. ` : ""}${r.itemName}: ${formatQty(r.available)} ${r.unit} in storage.`,
     });
     emitDataChanged();
     onSaved();
@@ -459,7 +480,7 @@ function PurchaseEditForm({
             <div className="shrink-0 text-right">
               <p className="text-xs text-muted-foreground">In storage now</p>
               <p className="tabular font-semibold">
-                {formatNumber(item.available)} <span className="text-xs font-normal text-muted-foreground">{unit}</span>
+                {formatQty(item.available)} <span className="text-xs font-normal text-muted-foreground">{unit}</span>
               </p>
             </div>
           </div>
@@ -499,7 +520,7 @@ function PurchaseEditForm({
               Line total
               {entered ? (
                 <span className="tabular ml-2 text-xs">
-                  {formatNumber(quantity)} × {formatPrice(price)}
+                  {formatQty(quantity)} × {formatPrice(price)}
                 </span>
               ) : null}
             </span>
@@ -550,6 +571,11 @@ function PurchaseEditForm({
           >
             {showInvoice ? (
               <>
+                {blocker?.field === "invoice.invoiceNumber" ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {blocker.message}
+                  </p>
+                ) : null}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <TextField control={control} name="invoice.invoiceNumber" label="Invoice number" mono />
                   <DateField control={control} name="invoice.invoiceDate" label="Invoice date" clearable />
@@ -622,7 +648,7 @@ function PurchaseEditForm({
                 label="Stock in storage"
                 before={item.available}
                 after={plan?.ok ? plan.available : item.available}
-                format={(n) => `${formatNumber(n)} ${unit}`}
+                format={(n) => `${formatQty(n)} ${unit}`}
               />
               <ImpactRow
                 label="Average cost"

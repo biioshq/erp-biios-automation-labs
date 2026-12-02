@@ -1,4 +1,5 @@
 import { DEPARTMENTS, PAYMENT_METHODS, PROJECT_STAGES, labelOf, type Department, type PaymentMethod, type ProjectStage } from "@/lib/constants";
+import { keepsGst } from "@/lib/gst";
 import { toDateInput } from "@/lib/dates";
 import { formatCurrency, formatDate, round2 } from "@/lib/format";
 import type { ExpenseFormValues, ExpensePaymentMode } from "./schemas";
@@ -96,21 +97,23 @@ export function expenseChanges(expense: ExpenseDetail, v: ExpenseFormValues, lab
   }
 
   const g = expense.gst;
+  // The GST section as it will be saved: without a GSTIN, invoice number, taxable value or tax it is dropped whole.
+  const ng: Partial<typeof v.gst> = keepsGst(v.gst) ? v.gst : {};
   const gstText: [string, string | null | undefined, string | undefined][] = [
-    ["GSTIN", g?.gstin, v.gst.gstin],
-    ["Invoice number", g?.invoiceNumber, v.gst.invoiceNumber],
-    ["HSN / SAC", g?.hsnSac, v.gst.hsnSac],
+    ["GSTIN", g?.gstin, ng.gstin],
+    ["Invoice number", g?.invoiceNumber, ng.invoiceNumber],
+    ["HSN / SAC", g?.hsnSac, ng.hsnSac],
   ];
   for (const [label, from, to] of gstText) {
     if (text(from) !== text(to)) add(label, shown(from), shown(to));
   }
-  if (day(g?.invoiceDate) !== day(v.gst.invoiceDate)) add("Invoice date", showDay(day(g?.invoiceDate)), showDay(day(v.gst.invoiceDate)));
+  if (day(g?.invoiceDate) !== day(ng.invoiceDate)) add("Invoice date", showDay(day(g?.invoiceDate)), showDay(day(ng.invoiceDate)));
   const gstMoney: [string, number | undefined, number | undefined][] = [
-    ["Taxable amount", g?.taxableAmount, v.gst.taxableAmount],
-    ["CGST", g?.cgst, v.gst.cgst],
-    ["SGST", g?.sgst, v.gst.sgst],
-    ["IGST", g?.igst, v.gst.igst],
-    ["CESS", g?.cess, v.gst.cess],
+    ["Taxable amount", g?.taxableAmount, ng.taxableAmount],
+    ["CGST", g?.cgst, ng.cgst],
+    ["SGST", g?.sgst, ng.sgst],
+    ["IGST", g?.igst, ng.igst],
+    ["CESS", g?.cess, ng.cess],
   ];
   for (const [label, from, to] of gstMoney) {
     if (money(from) !== money(to)) add(label, showMoney(from), showMoney(to));

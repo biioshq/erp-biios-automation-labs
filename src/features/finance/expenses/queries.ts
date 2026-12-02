@@ -2,7 +2,7 @@ import "server-only";
 
 import { Types, type QueryFilter } from "mongoose";
 import { connectDB } from "@/server/db";
-import { Expense, FixedAsset, type ExpenseDoc } from "@/server/models";
+import { Expense, FixedAsset, InventoryItem, type ExpenseDoc } from "@/server/models";
 import { idOf, iso } from "@/server/serialize";
 import { getFiles } from "@/features/files/server";
 import { salaryScope } from "@/server/auth/session";
@@ -129,6 +129,11 @@ type FilterOptions = {
   directCategories?: readonly string[];
   /** "Today" for the status filter. */
   now?: Date;
+  /**
+   * Items whose current name matches the search: their stock purchases match too, since the list
+   * titles them "Purchased Items – <item>" (older ones store other text).
+   */
+  purchaseItemIds?: Types.ObjectId[];
 };
 
 /** Direct: on a project, or a direct category. Indirect: neither. Both or neither selected: no condition. */
@@ -153,7 +158,17 @@ export function expenseFilter(params: Pick<ListParams, "q" | "filters" | "from" 
   const { q, filters } = params;
   if (q) {
     const re = searchRegex(q);
-    filter.$or = [{ vendor: re }, { description: re }, { number: re }, { "gst.invoiceNumber": re }, { "gst.gstin": re }, { notes: re }];
+    filter.$or = [
+      { vendor: re },
+      { description: re },
+      { number: re },
+      { "gst.invoiceNumber": re },
+      { "gst.gstin": re },
+      { notes: re },
+      ...(options.purchaseItemIds?.length ? [{ source: "inventory_purchase", item: { $in: options.purchaseItemIds } }] : []),
+      // Every stock purchase reads "Purchased Items – …" in the list, older ones included.
+      ...(re.test(purchaseExpenseDescription("")) ? [{ source: "inventory_purchase" }] : []),
+    ];
   }
   if (filters.category?.length) filter.category = { $in: filters.category };
   if (filters.stage?.length) filter.stage = { $in: filters.stage };
@@ -187,8 +202,11 @@ export function expenseFilter(params: Pick<ListParams, "q" | "filters" | "from" 
 
 /** expenseFilter with the admins' direct/indirect settings, for lists and summaries. */
 export async function expenseListFilter(params: Pick<ListParams, "q" | "filters" | "from" | "to">, now = new Date()): Promise<QueryFilter<ExpenseDoc>> {
-  const categories = await getExpenseCategories();
-  return expenseFilter(params, { directCategories: directCategoryValues(categories), now });
+  const [categories, purchaseItemIds] = await Promise.all([
+    getExpenseCategories(),
+    params.q ? InventoryItem.find({ name: searchRegex(params.q) }, { _id: 1 }).limit(200).lean().then((items) => items.map((i) => i._id)) : Promise.resolve([]),
+  ]);
+  return expenseFilter(params, { directCategories: directCategoryValues(categories), now, purchaseItemIds });
 }
 
 /**

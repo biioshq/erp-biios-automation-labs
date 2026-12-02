@@ -7,6 +7,7 @@ import { Expense, FileModel } from "@/server/models";
 import { assignToProject, editPurchase, purchaseStock, returnFromProject } from "@/server/services/inventory-ledger";
 import { auditSafely } from "@/server/audit";
 import { purchaseEdited, stockPurchaseEdited } from "@/features/finance/audit/records";
+import { hasPurchaseInvoice } from "./purchase-edit";
 import { can, getCurrentUser } from "@/server/auth/session";
 import { attachFiles, isClaimableFile, removeFile } from "@/features/files/server";
 import { AppError } from "@/server/errors";
@@ -34,7 +35,7 @@ export const purchaseStockAction = defineAction(
     }
     const g = input.invoice;
     const taxable = round2(g.taxableAmount ?? 0);
-    const hasInvoice = Boolean(g.invoiceNumber || g.gstin || taxable > 0);
+    const hasInvoice = hasPurchaseInvoice({ ...g, taxableAmount: taxable });
     const { item, movement, expenseId, expenseAmount } = await purchaseStock(
       {
         itemId: input.itemId,
@@ -103,7 +104,7 @@ export const editPurchaseAction = defineAction(
   async (input, user): Promise<PurchaseEditResult> => {
     const g = input.invoice;
     const taxable = round2(g.taxableAmount ?? 0);
-    const hasInvoice = Boolean(g.invoiceNumber || g.gstin || taxable > 0);
+    const hasInvoice = hasPurchaseInvoice({ ...g, taxableAmount: taxable });
     const r = await editPurchase(
       {
         movementId: input.movementId,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,23 +11,49 @@ import { PurchaseEditSheet } from "./purchase-edit-sheet";
 /** Who may correct a saved purchase (the edit actions check the same permission). */
 export const PURCHASE_EDIT_PERMISSION = "inventory.purchase:edit";
 
+const EditHostContext = createContext<((movementId: string) => void) | null>(null);
+
 /**
- * The Edit button of a purchase row, with its own edit sheet. Shows nothing to people who may not
- * edit purchases. Server-rendered lists drop it into each purchase row.
+ * One edit sheet for a whole page. Rows come and go as lists refresh (a new purchase pushes the
+ * oldest out of Recent purchases); the sheet lives here, so an edit in progress stays open.
+ */
+export function PurchaseEditHost({ children }: { children: React.ReactNode }) {
+  const canEdit = useCan(PURCHASE_EDIT_PERMISSION);
+  const [movementId, setMovementId] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const openEdit = useCallback((id: string) => {
+    setMovementId(id);
+    setOpen(true);
+  }, []);
+  return (
+    <EditHostContext.Provider value={canEdit ? openEdit : null}>
+      {children}
+      {canEdit && movementId ? <PurchaseEditSheet movementId={movementId} open={open} onOpenChange={setOpen} /> : null}
+    </EditHostContext.Provider>
+  );
+}
+
+/**
+ * The Edit button of a purchase row. Opens the page's PurchaseEditHost sheet, or a sheet of its own
+ * where there is no host. Shows nothing to people who may not edit purchases.
  */
 export function PurchaseEditButton({
   movementId,
   itemName,
+  description,
   label,
   className,
 }: {
   movementId: string;
   itemName: string;
+  /** Tells this purchase apart for screen readers ("10 pcs on 17 Mar 2026"). */
+  description?: string;
   /** Shown next to the pencil; without it the button is the icon alone (it keeps an accessible name). */
   label?: string;
   className?: string;
 }) {
   const canEdit = useCan(PURCHASE_EDIT_PERMISSION);
+  const host = useContext(EditHostContext);
   const [open, setOpen] = useState(false);
   // The sheet mounts on first use only, so a long list doesn't carry one closed sheet per row.
   const [used, setUsed] = useState(false);
@@ -39,9 +65,13 @@ export function PurchaseEditButton({
         variant={label ? "outline" : "ghost"}
         size={label ? "sm" : "icon-sm"}
         className={cn(label ? "max-md:h-11" : "text-muted-foreground hover:text-foreground max-md:size-11", className)}
-        aria-label={`Edit purchase of ${itemName}`}
+        aria-label={description ? `Edit purchase of ${itemName}, ${description}` : `Edit purchase of ${itemName}`}
         title={label ? undefined : "Edit purchase"}
         onClick={() => {
+          if (host) {
+            host(movementId);
+            return;
+          }
           setUsed(true);
           setOpen(true);
         }}
@@ -49,7 +79,7 @@ export function PurchaseEditButton({
         <Pencil />
         {label ?? null}
       </Button>
-      {used ? <PurchaseEditSheet movementId={movementId} open={open} onOpenChange={setOpen} /> : null}
+      {!host && used ? <PurchaseEditSheet movementId={movementId} open={open} onOpenChange={setOpen} /> : null}
     </>
   );
 }

@@ -6,7 +6,7 @@ import { connectDB } from "@/server/db";
 import { Expense, FileModel } from "@/server/models";
 import { assignToProject, editPurchase, purchaseStock, returnFromProject } from "@/server/services/inventory-ledger";
 import { auditSafely } from "@/server/audit";
-import { purchaseEdited } from "@/features/finance/audit/records";
+import { purchaseEdited, stockPurchaseEdited } from "@/features/finance/audit/records";
 import { can, getCurrentUser } from "@/server/auth/session";
 import { attachFiles, isClaimableFile, removeFile } from "@/features/files/server";
 import { AppError } from "@/server/errors";
@@ -140,6 +140,9 @@ export const editPurchaseAction = defineAction(
           after: { quantity: r.movementAfter.quantity, unitCost: r.movementAfter.unitCost ?? 0 },
         }),
       );
+    } else {
+      // No expense to record the change on: record it on the purchase itself.
+      await auditSafely(() => stockPurchaseEdited(r.movementBefore, r.movementAfter, r.after.name));
     }
     return {
       itemName: r.after.name,

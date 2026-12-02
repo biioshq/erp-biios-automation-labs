@@ -475,9 +475,43 @@ export async function editPurchase(rawInput: EditPurchaseInput) {
       }
     }
 
+    // A GST invoice that matched the purchase must still match it: otherwise the expense keeps the old
+    // invoice total while the stock moves to the new one, and the books and the stock value part ways.
+    const oldTotal = round2(movement.quantity * (movement.unitCost ?? 0));
+    const taxable = invoice?.taxableAmount ?? 0;
+    const oldTaxable = movement.invoice?.taxableAmount ?? 0;
+    if (taxable > 0 && !sameMoney(total, oldTotal) && !sameMoney(taxable, total) && sameMoney(oldTaxable, oldTotal)) {
+      throw new AppError(
+        `The invoice's taxable amount is ${formatCurrency(taxable, { exact: true })}, but the purchase is now ${formatCurrency(total, { exact: true })}. Update the invoice too, so the expense and the stock agree.`,
+        "conflict",
+        { "invoice.taxableAmount": ["Doesn't match quantity × unit price"] },
+      );
+    }
+
     // The vendor: a name typed in the form, or what the purchase had when the form showed it unchanged.
     const shownVendor = purchaseVendorShown(movement, expense);
     const vendorChanged = (input.vendor ?? "") !== shownVendor;
+    const resultVendor = (vendorChanged ? (input.vendor ?? "") : shownVendor).trim();
+
+    // Claim the purchase first, only as the form loaded it: a second save of the same edit (or another
+    // edit in between) finds it changed and stops here, before any stock moves.
+    const movementFields: Record<string, unknown> = {
+      quantity: input.quantity,
+      availableDelta: input.quantity,
+      unitCost: input.unitPrice,
+      totalCost: total,
+      date: input.date,
+      invoice,
+      note: input.note,
+      ...(vendorChanged ? { vendor: input.vendor } : {}),
+    };
+    // Older opening stock is known by its note: mark it, so a new note doesn't change what it is.
+    if (opening && !movement.openingOnHand) movementFields.openingOnHand = true;
+    const claimed = await InventoryMovement.updateOne({ _id: movement._id, updatedAt: movement.updatedAt ?? null }, setOrUnset(movementFields), { session });
+    if (claimed.matchedCount === 0) {
+      throw new AppError("This purchase changed since you opened it. Open it again and redo your change.", "conflict");
+    }
+    uow.onRollback(() => InventoryMovement.updateOne({ _id: movement._id }, restoreFields(movement as Record<string, unknown>, Object.keys(movementFields))));
 
     for (let attempt = 0; attempt < 5; attempt++) {
       const before = await InventoryItem.findById(movement.item, null, { session }).lean();
@@ -502,9 +536,14 @@ export async function editPurchase(rawInput: EditPurchaseInput) {
       }
       const d = plan.quantityDelta;
       const costChanged = d !== 0 || !sameMoney(plan.valueDelta, 0);
+      if (before.archivedAt && costChanged) {
+        throw new AppError(`${before.name} is archived. Restore it before changing this purchase's quantity or price.`, "conflict", {
+          quantity: ["The item is archived"],
+        });
+      }
 
       // The item's last price, purchase date and vendor follow its newest purchase (by date, then as recorded).
-      const others = await InventoryMovement.findOne({ item: movement.item, type: "purchase", _id: { $ne: movement._id } }, { date: 1, unitCost: 1 }, { session })
+      const others = await InventoryMovement.findOne({ item: movement.item, type: "purchase", _id: { $ne: movement._id } }, { date: 1, unitCost: 1, vendor: 1 }, { session })
         .sort({ date: -1, _id: -1 })
         .lean();
       const newDate = new Date(input.date).getTime();
@@ -513,13 +552,15 @@ export async function editPurchase(rawInput: EditPurchaseInput) {
       const wasNewest = !others || later({ date: movement.date, _id: movement._id }, others);
       const isNewest = !others || later({ date: input.date, _id: movement._id }, others);
       const itemSet: Record<string, unknown> = {};
+      // As on a new purchase, a purchase with no vendor leaves the item's vendor alone.
       if (isNewest) {
         itemSet.lastPurchasePrice = input.unitPrice;
         itemSet.purchaseDate = input.date;
-        if (vendorChanged && input.vendor) itemSet.vendor = input.vendor;
+        if (resultVendor && (vendorChanged || !wasNewest)) itemSet.vendor = resultVendor;
       } else if (wasNewest && others) {
         itemSet.lastPurchasePrice = others.unitCost ?? 0;
         itemSet.purchaseDate = others.date;
+        if (others.vendor?.trim()) itemSet.vendor = others.vendor.trim();
       }
       const touchesItem =
         costChanged ||
@@ -530,7 +571,8 @@ export async function editPurchase(rawInput: EditPurchaseInput) {
       if (touchesItem) {
         const deltas: Record<string, number> = d !== 0 ? { available: d, quantity: d } : {};
         const set: Record<string, unknown> = { ...(costChanged ? { unitPrice: plan.unitPrice } : {}), ...((wasNewest || isNewest) ? itemSet : {}) };
-        const updated = await InventoryItem.findOneAndUpdate(guardOf(before), addQty(deltas, set), {
+        // Not archived meanwhile: archiving needs an empty item, and this may add stock.
+        const updated = await InventoryItem.findOneAndUpdate({ ...guardOf(before), archivedAt: before.archivedAt ?? null }, addQty(deltas, set), {
           returnDocument: "after",
           session,
           updatePipeline: true,
@@ -552,25 +594,6 @@ export async function editPurchase(rawInput: EditPurchaseInput) {
           await InventoryItem.updateOne({ _id: before._id }, stages, { updatePipeline: true });
         });
       }
-
-      // The movement, only as the form loaded it (a second save of the same edit finds it changed).
-      const movementFields: Record<string, unknown> = {
-        quantity: input.quantity,
-        availableDelta: input.quantity,
-        unitCost: input.unitPrice,
-        totalCost: total,
-        date: input.date,
-        invoice,
-        note: input.note,
-        ...(vendorChanged ? { vendor: input.vendor } : {}),
-      };
-      // Older opening stock is known by its note: mark it, so a new note doesn't change what it is.
-      if (opening && !movement.openingOnHand) movementFields.openingOnHand = true;
-      const moved = await InventoryMovement.updateOne({ _id: movement._id, updatedAt: movement.updatedAt ?? null }, setOrUnset(movementFields), { session });
-      if (moved.matchedCount === 0) {
-        throw new AppError("This purchase changed since you opened it. Open it again and redo your change.", "conflict");
-      }
-      uow.onRollback(() => InventoryMovement.updateOne({ _id: movement._id }, restoreFields(movement as Record<string, unknown>, Object.keys(movementFields))));
 
       // The stock on hand this purchase and every later movement recorded moves by the same units.
       if (d !== 0 && span?.lastId) {
@@ -609,10 +632,9 @@ export async function editPurchase(rawInput: EditPurchaseInput) {
         uow.onRollback(() => Expense.updateOne({ _id: expense._id }, restoreFields(expense as Record<string, unknown>, Object.keys(expenseFields))));
       }
 
-      const [movementAfter, expenseAfter] = await Promise.all([
-        InventoryMovement.findById(movement._id, null, { session }).lean(),
-        expense ? Expense.findById(expense._id, null, { session }).lean() : Promise.resolve(null),
-      ]);
+      // One after the other: a transaction's session runs one operation at a time.
+      const movementAfter = await InventoryMovement.findById(movement._id, null, { session }).lean();
+      const expenseAfter = expense ? await Expense.findById(expense._id, null, { session }).lean() : null;
       return { before, after, movementBefore: movement, movementAfter: movementAfter!, expenseBefore: expense, expenseAfter, plan };
     }
     throw new AppError("This item is being updated by someone else. Please try again.", "conflict");

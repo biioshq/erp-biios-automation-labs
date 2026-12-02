@@ -118,6 +118,42 @@ export function purchaseEdited(
   };
 }
 
+type PurchaseMovementLike = {
+  _id: Id;
+  quantity: number;
+  unitCost?: number | null;
+  date: Date;
+  vendor?: string | null;
+  note?: string | null;
+  invoice?: { number?: string | null; gstin?: string | null; taxableAmount?: number | null } | null;
+};
+
+const purchaseMovementSnapshot = (m: PurchaseMovementLike) => ({
+  quantity: m.quantity,
+  unitCost: m.unitCost ?? 0,
+  date: m.date,
+  vendor: m.vendor,
+  notes: m.note,
+  invoiceNumber: m.invoice?.number,
+  gstin: m.invoice?.gstin,
+  taxableAmount: m.invoice?.taxableAmount,
+});
+
+/**
+ * A stock purchase with no expense (opening stock, or one saved with no cost) corrected from
+ * inventory: kept as its own record type, since there is no expense to hang the change on.
+ */
+export function stockPurchaseEdited(before: PurchaseMovementLike, after: PurchaseMovementLike, itemName: string): AuditEntry | null {
+  const changes = diffSnapshots(purchaseMovementSnapshot(before), purchaseMovementSnapshot(after));
+  if (!changes.length) return null;
+  return {
+    action: "edited",
+    entity: { type: "stock_purchase", id: after._id, label: `Purchase of ${itemName}` },
+    changes,
+    note: "Stock purchase corrected from inventory",
+  };
+}
+
 export function expenseDeleted(e: ExpenseLike): AuditEntry {
   return {
     action: "deleted",

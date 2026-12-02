@@ -43,6 +43,7 @@ const TYPE_PERMISSION: Record<AuditEntityType, string> = {
   candidate: "hr.candidates:view",
   job_opening: "hr.job_openings:view",
   candidate_list: "hr.candidates:export",
+  stock_purchase: "inventory.purchase:view",
 };
 
 /** The record types this person may read entries of. */
@@ -78,6 +79,8 @@ function hrefOf(type: string, id: string): string | null {
       return "/finance/expenses";
     case "candidate":
       return `/hr/recruitment/candidates/${id}`;
+    case "stock_purchase":
+      return "/inventory/movements";
     case "job_opening":
       return "/hr/recruitment/openings";
     case "candidate_list":

@@ -52,6 +52,7 @@ export const AUDIT_ENTITY_TYPES = options([
   { value: "candidate", label: "Candidate" },
   { value: "job_opening", label: "Job opening" },
   { value: "candidate_list", label: "Candidate list" },
+  { value: "stock_purchase", label: "Stock purchase" },
 ]);
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number]["value"];
 

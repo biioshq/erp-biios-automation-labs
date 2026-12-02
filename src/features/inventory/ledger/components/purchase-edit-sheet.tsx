@@ -159,7 +159,7 @@ export function PurchaseEditSheet({ movementId, open, onOpenChange, onSaved }: P
   );
 }
 
-// --- Values ---------------------------------------------------------------------------------------
+/* Values */
 
 const INVOICE_TEXT = ["invoiceNumber", "gstin", "hsnSac"] as const;
 const INVOICE_MONEY = ["taxableAmount", "cgst", "sgst", "igst", "cess"] as const;
@@ -297,7 +297,7 @@ function changesOf(record: PurchaseEditRecord, values: PurchaseEditValues, expen
   return lines;
 }
 
-// --- Form -----------------------------------------------------------------------------------------
+/* Form */
 
 function PurchaseEditForm({
   record,
@@ -413,7 +413,7 @@ function PurchaseEditForm({
 
   const qtyError = blocker?.field === "quantity" ? blocker.message : null;
   const priceError = blocker?.field === "unitPrice" ? blocker.message : null;
-  const alert = (message: string) => (
+  const fieldAlert = (message: string) => (
     <span role="alert" className="text-destructive">
       {message}
     </span>
@@ -453,7 +453,7 @@ function PurchaseEditForm({
               suffix={unit}
               step="any"
               disabled={record.lockedCost}
-              description={qtyError ? alert(qtyError) : undefined}
+              description={qtyError ? fieldAlert(qtyError) : undefined}
             />
             <NumberField
               control={control}
@@ -463,7 +463,7 @@ function PurchaseEditForm({
               step="any"
               required
               disabled={record.lockedCost}
-              description={priceError ? alert(priceError) : expense?.amountLocked && expense.lockReason ? expense.lockReason : "Price per unit, excluding GST"}
+              description={priceError ? fieldAlert(priceError) : expense?.amountLocked && expense.lockReason ? expense.lockReason : "Price per unit, excluding GST"}
             />
           </div>
 

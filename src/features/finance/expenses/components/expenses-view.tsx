@@ -132,8 +132,10 @@ export function ExpensesView({
   // When anyone changes data, reload the open record while it is only being shown, so Edit starts from current
   // figures. Never while the edit form is open: it keeps what is being typed.
   const viewing = useRef<string | null>(null);
+  const panelIdRef = useRef<string | null>(null);
   useEffect(() => {
     viewing.current = panel?.kind === "view" ? panel.id : null;
+    panelIdRef.current = panelId;
   });
   useOnLiveChange(() => {
     const id = viewing.current;
@@ -153,6 +155,19 @@ export function ExpensesView({
         // Offline: the drawer keeps what it shows and the next change tries again.
       });
   });
+
+  // After its purchase was edited: the drawer stays open and shows the new figures. The live-change reload
+  // above covers only ?view=, and an old ?edit= link to a purchase shows this drawer too. The list itself
+  // refreshes through the action's revalidation.
+  function reload(id: string) {
+    fetchExpense(id)
+      .then((d) => {
+        if (d && panelIdRef.current === id) setDetail(d);
+      })
+      .catch(() => {
+        // Offline: the next change tries again.
+      });
+  }
 
   async function remove(row: Pick<ExpenseRow, "id" | "number">) {
     startTransition(() => removeRow(row.id));
@@ -525,6 +540,7 @@ export function ExpensesView({
             onEdit={() => setPanel({ kind: "edit", id: detail.id })}
             onDelete={() => remove(detail)}
             canDelete={canDelete}
+            onChanged={() => reload(detail.id)}
           />
         ) : null}
       </FormSheet>

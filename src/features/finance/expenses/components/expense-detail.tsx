@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { Boxes, Building, Building2, CalendarDays, CalendarRange, CreditCard, FolderKanban, Landmark, Layers, Pencil, Receipt, Repeat, Tag, Trash2, User, UserRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ import { PaymentsPanel } from "./payments-panel";
 import { BankLineLink } from "@/features/finance/bank-statements/components/bank-line-link";
 import { useCan } from "@/components/current-user";
 import { AuditHistory } from "@/features/finance/audit/components/audit-history";
+import { PurchaseEditSheet } from "@/features/inventory/ledger/components/purchase-edit-sheet";
 
 function Row({ icon: Icon, label, children }: { icon: typeof Tag; label: string; children: React.ReactNode }) {
   return (
@@ -70,6 +72,7 @@ export function ExpenseDetailView({
   onDelete,
   canDelete = false,
   accounts = [],
+  onChanged,
 }: {
   expense: ExpenseDetail;
   onEdit: () => void;
@@ -78,9 +81,15 @@ export function ExpenseDetailView({
   canDelete?: boolean;
   /** Open bank and cash accounts, for Record payment. */
   accounts?: BankAccountOption[];
+  /** After its purchase was edited: load the expense again so the drawer shows the new figures. */
+  onChanged?: () => void;
 }) {
   const canEdit = useCan("finance.expenses:edit");
+  const canEditPurchase = useCan("inventory.purchase:edit");
+  const [editingPurchase, setEditingPurchase] = useState(false);
   const generated = isGeneratedExpense(expense.source);
+  // A stock purchase changes through its purchase, so stock and the expense change together.
+  const purchaseMovement = expense.source === "inventory_purchase" && canEditPurchase ? expense.movementId : null;
   const link = sourceLink(expense);
   const g = expense.gst;
   return (
@@ -264,14 +273,33 @@ export function ExpenseDetailView({
       </FormSheetBody>
       <FormSheetFooter>
         {generated ? (
-          <div className="mr-auto space-y-1 text-xs text-muted-foreground">
-            <p>{generatedNote(expense.source)}</p>
-            {link ? (
-              <Link href={link.href} className="font-medium text-brand-ink hover:underline">
-                {link.label}
-              </Link>
+          <>
+            <div className="mr-auto min-w-0 flex-1 basis-56 space-y-1 text-xs text-muted-foreground">
+              <p>
+                {purchaseMovement
+                  ? "Change it with Edit purchase, so the stock and this expense stay together. Payments can still be recorded here."
+                  : generatedNote(expense.source)}
+              </p>
+              {link ? (
+                <Link href={link.href} className="font-medium text-brand-ink hover:underline">
+                  {link.label}
+                </Link>
+              ) : null}
+            </div>
+            {purchaseMovement ? (
+              <>
+                <Button onClick={() => setEditingPurchase(true)} className="max-md:h-11">
+                  <Pencil /> Edit purchase
+                </Button>
+                <PurchaseEditSheet
+                  movementId={purchaseMovement}
+                  open={editingPurchase}
+                  onOpenChange={setEditingPurchase}
+                  onSaved={() => onChanged?.()}
+                />
+              </>
             ) : null}
-          </div>
+          </>
         ) : (
           <>
             {canDelete && expense.capitalAsset ? (

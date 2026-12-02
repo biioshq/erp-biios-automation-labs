@@ -243,6 +243,9 @@ const isEmptyInvoice = (i: NormalInvoice) => INVOICE_TEXT.every((k) => !i[k]) &&
 /** Unit prices are kept to 6 decimals; show what was entered, at least to paise. */
 const priceFormat = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 6 });
 const formatPrice = (n: number) => priceFormat.format(n);
+/** Quantities are kept to 3 decimals; the confirmation shows all of them. */
+const qtyFormat = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 3 });
+const formatQty = (n: number) => qtyFormat.format(n);
 
 const methodLabel = (m: string) => labelOf(PAYMENT_METHODS, m as PaymentMethod) || m;
 
@@ -264,7 +267,7 @@ function changesOf(record: PurchaseEditRecord, values: PurchaseEditValues, expen
   const lines: string[] = [];
   const none = (v: string) => v || "none";
   if (roundQty(values.quantity) !== roundQty(record.quantity)) {
-    lines.push(`Quantity: ${formatNumber(record.quantity)} ${unit} to ${formatNumber(values.quantity)} ${unit}`);
+    lines.push(`Quantity: ${formatQty(record.quantity)} ${unit} to ${formatQty(values.quantity)} ${unit}`);
   }
   if (roundPrice(values.unitPrice) !== roundPrice(record.unitPrice)) {
     lines.push(`Unit price: ${formatPrice(record.unitPrice)} to ${formatPrice(values.unitPrice)}`);
@@ -358,7 +361,7 @@ function PurchaseEditForm({
 
   const stockLine =
     plan?.ok && stockChanges
-      ? `Stock in storage ${formatNumber(item.available)} to ${formatNumber(plan.available)} ${unit}, average cost ${formatCurrency(item.unitPrice, { exact: true })} to ${formatCurrency(plan.unitPrice, { exact: true })}.`
+      ? `Stock in storage ${formatQty(item.available)} to ${formatQty(plan.available)} ${unit}, average cost ${formatCurrency(item.unitPrice, { exact: true })} to ${formatCurrency(plan.unitPrice, { exact: true })}.`
       : null;
 
   function applyRate(rate: number) {
@@ -376,6 +379,8 @@ function PurchaseEditForm({
   function toggleInvoice(on: boolean) {
     setShowInvoice(on);
     if (!on) setValue("invoice", emptyInvoice(), { shouldDirty: true });
+    // Turned back on: the saved invoice comes back rather than an empty one.
+    else if (record.invoice && isEmptyInvoice(normalInvoice(getValues("invoice")))) setValue("invoice", defaultsOf(record).invoice, { shouldDirty: true });
   }
 
   const onSubmit = form.handleSubmit((values) => {
@@ -458,12 +463,12 @@ function PurchaseEditForm({
             <NumberField
               control={control}
               name="unitPrice"
-              label="Unit price"
+              label="Unit price (excl. GST)"
               currency
               step="any"
               required
               disabled={record.lockedCost}
-              description={priceError ? fieldAlert(priceError) : expense?.amountLocked && expense.lockReason ? expense.lockReason : "Price per unit, excluding GST"}
+              description={priceError ? fieldAlert(priceError) : expense?.amountLocked && expense.lockReason ? expense.lockReason : undefined}
             />
           </div>
 

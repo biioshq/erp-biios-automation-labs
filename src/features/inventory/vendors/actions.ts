@@ -7,6 +7,7 @@ import { requireIndexes } from "@/server/new-indexes";
 import { vendorKeyOf } from "@/lib/vendors";
 import { renameVendorSchema, vendorNameSchema, vendorVisibilitySchema } from "./schemas";
 import { findVendorByKey } from "./server";
+import { VENDOR_ADD_PERMISSIONS } from "./permissions";
 import type { AddVendorResult } from "./types";
 
 const REVALIDATE: [string, "layout"][] = [["/inventory", "layout"]];
@@ -15,7 +16,7 @@ const REVALIDATE: [string, "layout"][] = [["/inventory", "layout"]];
  * Adding a vendor: on the Vendors page, and from the Vendor dropdown of every form that has one
  * (purchasing stock, adding or editing an item), so whoever fills those forms can add one.
  */
-const ADD_PERMISSIONS = ["inventory.vendors:create", "inventory.purchase:create", "inventory.items:create", "inventory.items:edit"];
+const ADD_PERMISSIONS = [...VENDOR_ADD_PERMISSIONS];
 
 /**
  * Saves a vendor to the list. A name already on it (any case or spacing, or an old name of a renamed

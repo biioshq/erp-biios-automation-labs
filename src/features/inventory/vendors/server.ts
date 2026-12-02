@@ -67,7 +67,7 @@ export async function getVendorOptions(): Promise<VendorOptions> {
     for (const k of v.formerKeys ?? []) known.add(k);
     if (v.hiddenAt) continue;
     saved.push(v.name);
-    for (const k of v.formerKeys ?? []) if (k !== v.key) aliases[k] = v.name;
+    for (const k of v.formerKeys ?? []) if (k !== v.key && k !== "__proto__") aliases[k] = v.name;
   }
 
   const past: string[] = [];

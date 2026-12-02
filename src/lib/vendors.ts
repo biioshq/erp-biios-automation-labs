@@ -36,5 +36,5 @@ export const EMPTY_VENDOR_OPTIONS: VendorOptions = { saved: [], past: [], aliase
 export function currentVendorName(name: string | null | undefined, options: Pick<VendorOptions, "aliases">): string {
   const key = vendorKeyOf(name);
   if (!key) return "";
-  return options.aliases[key] ?? (name ?? "").trim();
+  return (Object.hasOwn(options.aliases, key) ? options.aliases[key] : undefined) ?? (name ?? "").trim();
 }

@@ -1,4 +1,5 @@
 import {
+  Truck,
   Upload,
   UserSearch,
   ContactRound,
@@ -308,6 +309,7 @@ export const MODULES: NavModule[] = [
           { title: "Return from project", href: "/inventory/return", permission: "inventory.movement:view", icon: ArrowDownToLine, keywords: ["give back", "stock in"] },
           { title: "Stock transfer", tab: "Transfer", href: "/inventory/transfer", permission: "inventory.movement:view", icon: ArrowLeftRight, keywords: ["move stock", "project to project", "location"] },
           { title: "Record wastage", tab: "Wastage", href: "/inventory/wastage", permission: "inventory.wastage:view", icon: Trash2, keywords: ["damaged", "expired", "lost", "write off"] },
+          { title: "Vendors", href: "/inventory/vendors", anyPermission: ["inventory.vendors:view", "inventory.purchase:view"], icon: Truck, keywords: ["suppliers", "vendor list", "add vendor", "rename vendor"] },
         ],
       },
       { title: "Movements", href: "/inventory/movements", permission: "inventory.movements:view", icon: ArrowLeftRight, keywords: ["stock movement", "history", "ledger"] },

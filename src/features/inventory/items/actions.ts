@@ -22,6 +22,7 @@ import {
   type ItemFormValues,
 } from "./schemas";
 import { getItemForm } from "./queries";
+import { rememberVendor } from "@/features/inventory/vendors/server";
 import { copyBaseName, copyName, exactNamePattern, matchItemName, namePrefixPattern, normalizeItemName, normalizeSku } from "./matching";
 import type { ItemFormRecord, SimilarItem } from "./types";
 import { cleanAttributes, partDifference, type ItemAttribute, type PartTraits } from "./attributes";
@@ -123,6 +124,8 @@ export const createItem = defineAction(
         throw error;
       }
     }
+    // Its vendor is on the vendor list from now on (best effort: the item is saved).
+    await rememberVendor(input.vendor, user);
     return { id: String(created._id) };
   },
   { permission: "inventory.items:create", revalidate: REVALIDATE, message: "Item added" },
@@ -130,7 +133,7 @@ export const createItem = defineAction(
 
 export const updateItem = defineAction(
   itemFormSchema.and(itemIdSchema).and(itemLoadedSchema),
-  async (input) => {
+  async (input, user) => {
     const existing = await InventoryItem.findOne({ _id: input.id, archivedAt: null }).lean();
     if (!existing) throw notFound("The inventory item");
     await assertCategory(input.categoryId);
@@ -187,6 +190,8 @@ export const updateItem = defineAction(
     if (fields.minStock !== existing.minStock) {
       await notifyStockLevel(existing, { ...existing, minStock: fields.minStock });
     }
+    // A vendor chosen here is on the vendor list from now on (best effort: the item is saved).
+    if (!keepVendor && vendor) await rememberVendor(vendor, user);
     return { id: input.id, status: getStockStatus(roundQty(existing.available), fields.minStock) };
   },
   { permission: "inventory.items:edit", revalidate: REVALIDATE, message: "Item updated" },

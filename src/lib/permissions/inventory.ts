@@ -6,6 +6,8 @@ import type { PermissionResource } from "./types";
  * set item photos, purchase, assign, return, move and relocate stock, record wastage and export
  * the movement history. Only admins could archive or delete an item, remove an item photo,
  * delete a category or import items (members saw the Import page with a note instead).
+ * The vendor list came later (2026-12): members may view, add, rename and hide vendors, as with
+ * categories. Anyone who may purchase stock can add a vendor from the Vendor dropdown and see the list.
  */
 export const INVENTORY_RESOURCES: PermissionResource[] = [
   {
@@ -60,6 +62,16 @@ export const INVENTORY_RESOURCES: PermissionResource[] = [
     description: "Recording stock bought, with its receipt. A purchase also adds an expense.",
     actions: ["view", "create"],
     memberDefault: ["view", "create"],
+  },
+  {
+    key: "inventory.vendors",
+    module: "inventory",
+    group: "Stock operations",
+    label: "Vendors",
+    description:
+      "The vendor list offered in the Vendor dropdown. Create covers adding a vendor on the Vendors page (anyone who can purchase stock can also add one from the dropdown). Edit covers renaming a vendor and hiding or showing it.",
+    actions: ["view", "create", "edit"],
+    memberDefault: ["view", "create", "edit"],
   },
   {
     key: "inventory.movement",

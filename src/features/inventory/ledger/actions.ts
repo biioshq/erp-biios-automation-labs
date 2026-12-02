@@ -14,6 +14,7 @@ import { gstGrandTotal } from "@/lib/gst";
 import { getStockStatus } from "@/lib/stock-status";
 import { assignFormSchema, purchaseFormSchema, returnFormSchema } from "./schemas";
 import { getHeldItems, getProjectImpact } from "./queries";
+import { rememberVendor } from "@/features/inventory/vendors/server";
 import type { AssignResult, HeldItem, ProjectImpact, PurchaseResult, ReturnResult } from "./types";
 
 /** Purchases and assignments create expenses, so Finance refreshes along with Inventory. */
@@ -62,6 +63,8 @@ export const purchaseStockAction = defineAction(
     );
     // The receipt belongs to the movement; the purchase expense points at the same file.
     if (input.receiptFileId) await attachFiles([input.receiptFileId], { type: "movement", id: String(movement._id) });
+    // A vendor used here is on the vendor list from now on (best effort: the purchase is recorded).
+    await rememberVendor(input.vendor, user);
     const expense = expenseId ? await Expense.findById(expenseId, { number: 1 }).lean() : null;
     return {
       itemName: item.name,

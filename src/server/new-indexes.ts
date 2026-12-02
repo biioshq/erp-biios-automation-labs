@@ -22,6 +22,7 @@ import {
   PublicRateBucket,
   Role,
   Scenario,
+  Vendor,
 } from "@/server/models";
 import { AppError } from "@/server/errors";
 
@@ -59,6 +60,7 @@ const NEW_COLLECTION_MODELS: IndexedModel[] = [
   PublicRateBucket,
   Role,
   Scenario,
+  Vendor,
 ];
 
 const globalForIndexes = globalThis as unknown as { __newCollectionIndexes?: Map<string, Promise<boolean>> };

@@ -83,6 +83,7 @@ const NOTICE_RULES: NoticeRule[] = [
   page("/inventory/return", ["inventory.movement:view"]),
   page("/inventory/transfer", ["inventory.movement:view"]),
   page("/inventory/wastage", ["inventory.wastage:view"]),
+  page("/inventory/vendors", ["inventory.vendors:view", "inventory.purchase:view"]),
   page("/inventory/movements", ["inventory.movements:view"]),
   page("/analytics", ["analytics.dashboard:view"], { exact: true }),
   page("/analytics/scenarios", ["analytics.scenarios:view"]),

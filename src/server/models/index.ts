@@ -9,6 +9,7 @@ import "server-only";
  *             ├─< tasks
  *             └─< files (documents)
  *   inventory >── inventoryCategories
+ *   vendors (the vendor list offered in the Vendor dropdown; purchases, items and expenses keep the vendor name as text)
  *   employees ─< projectMembers >── projects
  *   recurringExpenses ─< expenses (posted occurrences); employees ── recurringExpenses (salary)
  *   expenseCategories (custom categories and renames of built-ins, matched by value on expenses / recurringExpenses)
@@ -46,6 +47,7 @@ export { InventoryCategory, type InventoryCategoryDoc } from "./inventory-catego
 export { InventoryItem, type InventoryItemDoc } from "./inventory-item";
 export { InventoryMovement, type InventoryMovementDoc } from "./inventory-movement";
 export { InventoryAllocation, type InventoryAllocationDoc } from "./inventory-allocation";
+export { Vendor, type VendorDoc } from "./vendor";
 export { Task, type TaskDoc } from "./task";
 export { Notification, type NotificationDoc, NOTIFICATION_TYPES, type NotificationType } from "./notification";
 export { Report, type ReportDoc } from "./report";

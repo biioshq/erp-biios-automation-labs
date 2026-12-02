@@ -352,10 +352,25 @@ function PurchaseEditForm({
     : null;
   const stockChanges = Boolean(plan?.ok && (plan.quantityDelta !== 0 || !sameMoney(plan.valueDelta, 0)));
 
+  // An invoice that matched the purchase must still match it (the server refuses otherwise).
+  const savedTotal = round2(record.quantity * record.unitPrice);
+  const staleInvoice =
+    entered &&
+    showInvoice &&
+    taxable > 0 &&
+    !sameMoney(lineTotal, savedTotal) &&
+    !sameMoney(taxable, lineTotal) &&
+    sameMoney(record.invoice?.taxableAmount ?? 0, savedTotal);
+
   /** What stops the save besides the form's own checks, and which field it belongs to. */
   const blocker: { field: "quantity" | "unitPrice"; message: string } | null =
     plan && !plan.ok
       ? { field: plan.minQuantity !== undefined ? "quantity" : "unitPrice", message: plan.reason }
+      : staleInvoice
+        ? {
+            field: "unitPrice",
+            message: `The GST invoice's taxable amount is still ${formatCurrency(taxable, { exact: true })}, but the purchase is now ${formatCurrency(lineTotal, { exact: true })}. Update the invoice too (Use line total), so the expense and the stock agree.`,
+          }
       : entered && expense?.amountLocked && !sameMoney(expenseAmount, expense.amount)
         ? { field: "unitPrice", message: `The expense must stay at ${formatCurrency(expense.amount, { exact: true })}. ${expense.lockReason ?? ""}`.trim() }
         : entered && expense && expense.paid > 0 && expenseAmount < expense.paid - 0.005

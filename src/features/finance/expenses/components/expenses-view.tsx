@@ -210,9 +210,12 @@ export function ExpensesView({
             </span>
             <div className="min-w-0">
               <p className="flex items-center gap-2 font-medium">
-                <span className="truncate">{expenseTitle(row.original)}</span>
+                <span className="truncate" title={expenseTitle(row.original)}>
+                  {expenseTitle(row.original)}
+                </span>
+                {/* A stock purchase reads "Purchased Items – <item>" (and has its own icon): the badge would push the item name out of view. */}
                 {row.original.source === "recurring" ||
-                row.original.source === "inventory_purchase" ||
+                (row.original.source === "inventory_purchase" && expenseTitle(row.original) === row.original.vendor) ||
                 row.original.source === "inventory_wastage" ||
                 row.original.source === "liability_interest" ||
                 row.original.countedAtPurchase ? (

@@ -17,6 +17,7 @@ import { ItemPhotoPanel } from "./item-photo-panel";
 import type { CategoryOption } from "./item-form";
 import type { VendorOptions } from "@/lib/vendors";
 import { PriceTrendChart } from "./price-trend-chart";
+import { PurchaseEditButton } from "@/features/inventory/ledger/components/purchase-edit-button";
 
 function Figure({ label, value, hint, tone, big }: { label: string; value: React.ReactNode; hint?: React.ReactNode; tone?: "success" | "warning" | "danger"; big?: boolean }) {
   return (
@@ -130,6 +131,7 @@ export function ItemDetailView({
   categories,
   vendorOptions,
   canAddVendor,
+  canEditPurchases = false,
   subcategories = [],
 }: {
   item: ItemDetail;
@@ -138,6 +140,8 @@ export function ItemDetailView({
   vendorOptions: VendorOptions;
   /** May add vendors to the list from that dropdown. */
   canAddVendor: boolean;
+  /** May correct saved purchases: their history rows get an Edit button. */
+  canEditPurchases?: boolean;
   subcategories?: string[];
 }) {
   const unit = labelOf(INVENTORY_UNITS, item.unit).toLowerCase();
@@ -296,7 +300,10 @@ export function ItemDetailView({
               {item.movements.map((m) => (
                 <li key={m.id} className="space-y-1.5 px-4 py-3">
                   <div className="flex items-center justify-between gap-3">
-                    <MovementTypeBadge type={m.type} />
+                    <span className="flex min-w-0 items-center gap-1">
+                      <MovementTypeBadge type={m.type} />
+                      {canEditPurchases && m.type === "purchase" ? <PurchaseEditButton movementId={m.id} itemName={item.name} className="-my-2" /> : null}
+                    </span>
                     <span
                       className={cn(
                         "tabular text-base font-semibold",
@@ -333,7 +340,12 @@ export function ItemDetailView({
                     <TableHead className="h-10 text-right text-xs">Remaining</TableHead>
                     <TableHead className="h-10 text-right text-xs">Unit cost</TableHead>
                     <TableHead className="h-10 text-xs">Date</TableHead>
-                    <TableHead className="h-10 pr-5 text-xs">By</TableHead>
+                    <TableHead className={cn("h-10 text-xs", !canEditPurchases && "pr-5")}>By</TableHead>
+                    {canEditPurchases ? (
+                      <TableHead className="h-10 w-12 pr-5">
+                        <span className="sr-only">Actions</span>
+                      </TableHead>
+                    ) : null}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -361,7 +373,12 @@ export function ItemDetailView({
                       <TableCell className="tabular py-2.5 text-right">{formatNumber(m.remaining)}</TableCell>
                       <TableCell className="py-2.5 text-right">{m.unitCost > 0 ? <Money value={m.unitCost} /> : <span className="text-muted-foreground">-</span>}</TableCell>
                       <TableCell className="py-2.5 whitespace-nowrap text-muted-foreground">{formatDate(m.date)}</TableCell>
-                      <TableCell className="max-w-32 truncate py-2.5 pr-5 text-muted-foreground">{m.user ?? "-"}</TableCell>
+                      <TableCell className={cn("max-w-32 truncate py-2.5 text-muted-foreground", !canEditPurchases && "pr-5")}>{m.user ?? "-"}</TableCell>
+                      {canEditPurchases ? (
+                        <TableCell className="py-1.5 pr-5 text-right">
+                          {m.type === "purchase" ? <PurchaseEditButton movementId={m.id} itemName={item.name} /> : null}
+                        </TableCell>
+                      ) : null}
                     </TableRow>
                   ))}
                 </TableBody>
@@ -429,7 +446,10 @@ export function ItemDetailView({
                             {p.vendor ? ` · ${p.vendor}` : ""}
                           </span>
                         </span>
-                        <Money value={p.unitCost} className="font-medium" />
+                        <span className="flex shrink-0 items-center gap-1">
+                          <Money value={p.unitCost} className="font-medium" />
+                          {canEditPurchases ? <PurchaseEditButton movementId={p.id} itemName={item.name} className="-my-1 -mr-2" /> : null}
+                        </span>
                       </li>
                     ))}
                 </ul>

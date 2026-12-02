@@ -16,7 +16,7 @@ import { totalTax } from "@/lib/gst";
 import type { BankAccountOption } from "@/server/lookups";
 import { generatedNote, isGeneratedExpense } from "../sources";
 import type { ExpenseDetail } from "../types";
-import { ExpenseSourceBadge, NatureBadge } from "./expense-badges";
+import { ExpenseSourceBadge, NatureBadge, realVendor } from "./expense-badges";
 import { PaymentsPanel } from "./payments-panel";
 import { BankLineLink } from "@/features/finance/bank-statements/components/bank-line-link";
 import { useCan } from "@/components/current-user";
@@ -115,7 +115,12 @@ export function ExpenseDetailView({
 
         <div className="divide-y rounded-xl border px-4">
           <Row icon={User} label="Vendor">
-            <p className="font-medium">{expense.vendor}</p>
+            {/* A purchase saved without a vendor stores the placeholder "Stock purchase", which is not a name. */}
+            {expense.source === "inventory_purchase" && !realVendor(expense.vendor) ? (
+              <p className="text-muted-foreground">Not recorded</p>
+            ) : (
+              <p className="font-medium">{expense.vendor}</p>
+            )}
             {expense.vendorAddress ? <p className="text-xs text-muted-foreground">{expense.vendorAddress}</p> : null}
           </Row>
           <Row icon={CalendarDays} label="Date">

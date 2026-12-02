@@ -34,7 +34,7 @@ import { deleteExpense, fetchExpense } from "../actions";
 import type { ExpenseDetail, ExpenseRow, ExpenseSummary } from "../types";
 import { ExpenseForm } from "./expense-form";
 import { ExpenseDetailSkeleton, ExpenseDetailView } from "./expense-detail";
-import { BankMarker, ExpenseMobileCard, ExpenseSourceBadge, PaymentStateCell, isGeneratedExpense } from "./expense-badges";
+import { BankMarker, ExpenseMobileCard, ExpenseSourceBadge, PaymentStateCell, expenseTitle, isGeneratedExpense, purchaseDetails } from "./expense-badges";
 import { FilterChips } from "./filter-chips";
 import { EXPENSE_BANK_FILTER_OPTIONS } from "../schemas";
 
@@ -195,7 +195,7 @@ export function ExpensesView({
             </span>
             <div className="min-w-0">
               <p className="flex items-center gap-2 font-medium">
-                <span className="truncate">{row.original.vendor}</span>
+                <span className="truncate">{expenseTitle(row.original)}</span>
                 {row.original.source === "recurring" ||
                 row.original.source === "inventory_purchase" ||
                 row.original.source === "inventory_wastage" ||
@@ -207,7 +207,12 @@ export function ExpensesView({
               </p>
               <p className="truncate font-mono text-[11px] text-muted-foreground">
                 {row.original.number}
-                {row.original.description ? <span className="font-sans"> · {row.original.description}</span> : null}
+                {row.original.source === "inventory_purchase" ? (
+                  // The description is the bold line above: the vendor and quantity go here.
+                  <span className="font-sans">{purchaseDetails(row.original).map((part) => ` · ${part}`).join("")}</span>
+                ) : row.original.description ? (
+                  <span className="font-sans"> · {row.original.description}</span>
+                ) : null}
               </p>
             </div>
           </div>
@@ -474,7 +479,7 @@ export function ExpensesView({
         open={sheetOpen}
         onOpenChange={(o) => !o && setPanel(null)}
         size={panel?.kind === "view" ? "md" : "xl"}
-        title={panel?.kind === "new" ? "Add expense" : editing ? "Edit expense" : (detail?.vendor ?? "Expense")}
+        title={panel?.kind === "new" ? "Add expense" : editing ? "Edit expense" : detail ? expenseTitle(detail) : "Expense"}
         description={
           panel?.kind === "new"
             ? "Upload the receipt first to fill the form automatically."

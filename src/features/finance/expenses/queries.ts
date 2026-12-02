@@ -22,6 +22,7 @@ import { effectivePayments, paymentState } from "@/lib/payments";
 import { totalTax } from "@/lib/gst";
 import { round2 } from "@/lib/format";
 import { COMPANY_EXPENSES } from "@/server/services/metrics";
+import { purchaseExpenseDescription } from "@/features/inventory/ledger/purchase-edit";
 import { EXPENSE_NATURE_FILTER_VALUES, EXPENSE_STATUS_FILTER_VALUES } from "./schemas";
 import { OUTSTANDING_EXPR, PAID_EXPR, statusCondition } from "./payment-status";
 import { HALF_PAISA } from "./server";
@@ -77,13 +78,26 @@ function fromBank(e: { bankTransaction?: unknown; payments?: { bankTransaction?:
   return Boolean(e.bankTransaction) || (e.payments ?? []).some((p) => Boolean(p.bankTransaction));
 }
 
+type PopulatedItem = { _id: Types.ObjectId; name?: string; unit?: string } | null;
+
+/** The item of a stock purchase, when `item` was populated and the item still exists. */
+function purchasedItem(e: Pick<ExpenseDoc, "source" | "item">): { name: string; unit: string | null } | null {
+  if (e.source !== "inventory_purchase") return null;
+  const item = e.item as unknown as PopulatedItem | undefined;
+  return item?._id && item.name ? { name: item.name, unit: item.unit ?? null } : null;
+}
+
 function toRow(e: ExpenseDoc & { project?: unknown }, categories: CategoryLookup, now = new Date()): ExpenseRow {
   const project = e.project as PopulatedProject;
+  // Older purchases stored "<qty> <unit> <name>": every purchase reads the same way, by the item's current name.
+  // Nothing stored changes, so search still matches the stored text.
+  const bought = purchasedItem(e);
   return {
     id: String(e._id),
     number: e.number,
     vendor: e.vendor,
-    description: e.description ?? null,
+    description: bought ? purchaseExpenseDescription(bought.name) : (e.description ?? null),
+    purchase: e.source === "inventory_purchase" ? { quantity: e.quantity ?? null, unit: bought?.unit ?? null } : null,
     category: e.category,
     categoryLabel: categories.label(e.category),
     amount: e.amount,
@@ -198,6 +212,7 @@ export async function listExpenses(
       .populate("project", "name code color")
       .populate("recurring", "name")
       .populate("employee", "name")
+      .populate("item", "name unit")
       .lean(),
     Expense.countDocuments(filter),
     // Totals leave out stock counted at purchase, whatever the filter: the purchase itself is
@@ -249,6 +264,7 @@ export async function expenseRowsByIds(ids: Types.ObjectId[], now = new Date()):
       .populate("project", "name code color")
       .populate("recurring", "name")
       .populate("employee", "name")
+      .populate("item", "name unit")
       .lean(),
     getExpenseCategories(),
   ]);
@@ -294,7 +310,7 @@ export async function getExpense(id: string): Promise<ExpenseDetail | null> {
   await connectDB();
   const e = await Expense.findById(id)
     .populate("project", "name code color")
-    .populate("item", "name sku")
+    .populate("item", "name sku unit")
     .populate("recurring", "name")
     .populate("employee", "name")
     .populate("createdBy", "name")
@@ -348,6 +364,7 @@ export async function getExpense(id: string): Promise<ExpenseDetail | null> {
         }
       : null,
     item: item?._id ? { id: String(item._id), name: item.name, sku: item.sku } : null,
+    movementId: e.source === "inventory_purchase" && e.movement ? String(e.movement) : null,
     quantity: e.quantity ?? null,
     unitCost: e.unitCost ?? null,
     createdBy: creator?._id ? { id: idOf(creator._id)!, name: creator.name ?? "" } : null,

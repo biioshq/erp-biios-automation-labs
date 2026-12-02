@@ -3,10 +3,40 @@ import { Money } from "@/components/shared/money";
 import { StatusBadge, type Tone } from "@/components/shared/status-badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { EXPENSE_NATURES, PAYMENT_METHODS, PAYMENT_STATUSES, labelOf, type ExpenseNature, type ExpenseSource } from "@/lib/constants";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
+import { isPlaceholderVendor } from "@/lib/vendors";
 import type { ExpensePaymentStatus, ExpensePaymentSummary, ExpenseRow } from "../types";
 
 export { isGeneratedExpense, isInventoryExpense } from "../sources";
+
+type Headline = Pick<ExpenseRow, "source" | "vendor" | "description" | "purchase">;
+
+/**
+ * The name an expense is listed by. A stock purchase reads by what was bought ("Purchased Items"
+ * with the item's name), since its vendor is often the placeholder "Stock purchase"; others by vendor.
+ */
+export function expenseTitle(row: Headline): string {
+  return row.source === "inventory_purchase" && row.description ? row.description : row.vendor;
+}
+
+/** The vendor as a name, or null for the placeholder written when a purchase had none. */
+export function realVendor(vendor: string): string | null {
+  return isPlaceholderVendor(vendor) ? null : vendor;
+}
+
+/**
+ * The second line of a stock purchase: its real vendor and how much was bought ("5 pcs"), when
+ * known. Empty for other expenses, whose description goes there instead.
+ */
+export function purchaseDetails(row: Headline): string[] {
+  if (row.source !== "inventory_purchase") return [];
+  const parts: string[] = [];
+  const vendor = realVendor(row.vendor);
+  if (vendor) parts.push(vendor);
+  // Only with the item's unit: without the item the description is the stored "<qty> <unit> <name>" already.
+  if (row.purchase?.quantity != null && row.purchase.unit) parts.push(`${formatNumber(row.purchase.quantity)} ${row.purchase.unit}`);
+  return parts;
+}
 
 const PAYMENT_TONES: Record<ExpensePaymentStatus, Tone> = { paid: "success", partial: "info", unpaid: "warning", overdue: "danger", stock: "neutral" };
 
@@ -185,10 +215,11 @@ export function ExpenseMobileCard({
   showPaymentState?: boolean;
 }) {
   const muted = mutedIfCounted && row.countedAtPurchase;
+  const details = purchaseDetails(row);
   return (
     <div className="min-w-0 space-y-1.5">
       <div className="flex items-start justify-between gap-3">
-        <p className="min-w-0 flex-1 truncate font-medium">{row.vendor}</p>
+        <p className="min-w-0 flex-1 truncate font-medium">{expenseTitle(row)}</p>
         <div className="shrink-0 text-right">
           <Money value={row.amount} className={muted ? "font-semibold text-muted-foreground" : "font-semibold"} />
           {muted ? <p className="text-[11px] text-muted-foreground">Not in totals</p> : null}
@@ -197,6 +228,7 @@ export function ExpenseMobileCard({
       <p className="truncate text-xs text-muted-foreground">
         <span className="font-mono">{row.number}</span> · {formatDate(row.date)}
       </p>
+      {details.length ? <p className="truncate text-xs text-muted-foreground">{details.join(" · ")}</p> : null}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
         {showProject ? (
           row.project ? (

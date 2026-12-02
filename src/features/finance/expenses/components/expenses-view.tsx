@@ -34,7 +34,7 @@ import { deleteExpense, fetchExpense } from "../actions";
 import type { ExpenseDetail, ExpenseRow, ExpenseSummary } from "../types";
 import { ExpenseForm } from "./expense-form";
 import { ExpenseDetailSkeleton, ExpenseDetailView } from "./expense-detail";
-import { BankMarker, ExpenseMobileCard, ExpenseSourceBadge, PaymentStateCell, isGeneratedExpense } from "./expense-badges";
+import { BankMarker, ExpenseMobileCard, ExpenseSourceBadge, PaymentStateCell, expenseTitle, isGeneratedExpense, purchaseDetails } from "./expense-badges";
 import { FilterChips } from "./filter-chips";
 import { EXPENSE_BANK_FILTER_OPTIONS } from "../schemas";
 
@@ -132,8 +132,10 @@ export function ExpensesView({
   // When anyone changes data, reload the open record while it is only being shown, so Edit starts from current
   // figures. Never while the edit form is open: it keeps what is being typed.
   const viewing = useRef<string | null>(null);
+  const panelIdRef = useRef<string | null>(null);
   useEffect(() => {
     viewing.current = panel?.kind === "view" ? panel.id : null;
+    panelIdRef.current = panelId;
   });
   useOnLiveChange(() => {
     const id = viewing.current;
@@ -153,6 +155,19 @@ export function ExpensesView({
         // Offline: the drawer keeps what it shows and the next change tries again.
       });
   });
+
+  // After its purchase was edited: the drawer stays open and shows the new figures. The live-change reload
+  // above covers only ?view=, and an old ?edit= link to a purchase shows this drawer too. The list itself
+  // refreshes through the action's revalidation.
+  function reload(id: string) {
+    fetchExpense(id)
+      .then((d) => {
+        if (d && panelIdRef.current === id) setDetail(d);
+      })
+      .catch(() => {
+        // Offline: the next change tries again.
+      });
+  }
 
   async function remove(row: Pick<ExpenseRow, "id" | "number">) {
     startTransition(() => removeRow(row.id));
@@ -195,7 +210,7 @@ export function ExpensesView({
             </span>
             <div className="min-w-0">
               <p className="flex items-center gap-2 font-medium">
-                <span className="truncate">{row.original.vendor}</span>
+                <span className="truncate">{expenseTitle(row.original)}</span>
                 {row.original.source === "recurring" ||
                 row.original.source === "inventory_purchase" ||
                 row.original.source === "inventory_wastage" ||
@@ -207,7 +222,12 @@ export function ExpensesView({
               </p>
               <p className="truncate font-mono text-[11px] text-muted-foreground">
                 {row.original.number}
-                {row.original.description ? <span className="font-sans"> · {row.original.description}</span> : null}
+                {row.original.source === "inventory_purchase" ? (
+                  // The description is the bold line above: the vendor and quantity go here.
+                  <span className="font-sans">{purchaseDetails(row.original).map((part) => ` · ${part}`).join("")}</span>
+                ) : row.original.description ? (
+                  <span className="font-sans"> · {row.original.description}</span>
+                ) : null}
               </p>
             </div>
           </div>
@@ -474,7 +494,7 @@ export function ExpensesView({
         open={sheetOpen}
         onOpenChange={(o) => !o && setPanel(null)}
         size={panel?.kind === "view" ? "md" : "xl"}
-        title={panel?.kind === "new" ? "Add expense" : editing ? "Edit expense" : (detail?.vendor ?? "Expense")}
+        title={panel?.kind === "new" ? "Add expense" : editing ? "Edit expense" : detail ? expenseTitle(detail) : "Expense"}
         description={
           panel?.kind === "new"
             ? "Upload the receipt first to fill the form automatically."
@@ -520,6 +540,7 @@ export function ExpensesView({
             onEdit={() => setPanel({ kind: "edit", id: detail.id })}
             onDelete={() => remove(detail)}
             canDelete={canDelete}
+            onChanged={() => reload(detail.id)}
           />
         ) : null}
       </FormSheet>

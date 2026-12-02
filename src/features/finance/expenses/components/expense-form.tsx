@@ -22,6 +22,7 @@ import {
   TextareaField,
 } from "@/components/forms/fields";
 import { FormSheetBody, FormSheetFooter } from "@/components/shared/form-sheet";
+import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { Money } from "@/components/shared/money";
 import { cn } from "@/lib/utils";
 import { applyFieldErrors } from "@/lib/action-result";
@@ -38,6 +39,7 @@ import type { FileDTO } from "@/features/files/types";
 import { createExpense, discardUnsavedReceipt, updateExpense } from "../actions";
 import { EXPENSE_PAYMENT_MODES, PAYING_METHODS, expenseFormSchema, type ExpenseFormInput, type ExpenseFormValues, type ExpensePaymentMode } from "../schemas";
 import type { ExpenseDetail } from "../types";
+import { expenseChanges, type ExpenseChangeLabels } from "../expense-changes";
 import { ReceiptPanel } from "./receipt-panel";
 import { accountChoices } from "./record-payment-dialog";
 import { formValidation } from "@/components/forms/form-options";
@@ -146,6 +148,8 @@ export function ExpenseForm({
     ) as Confidence;
   });
   const [ocrSummary, setOcrSummary] = useState<{ filled: number; low: number; overall: number } | null>(null);
+  // Editing: the checked values and what they change, while the confirmation is open.
+  const [confirming, setConfirming] = useState<{ values: ExpenseFormValues; changes: string[] } | null>(null);
 
   const form = useForm<ExpenseFormInput, unknown, ExpenseFormValues>({
     resolver: zodResolver(expenseFormSchema),
@@ -306,6 +310,18 @@ export function ExpenseForm({
     onCancel();
   }
 
+  async function save(values: ExpenseFormValues) {
+    const result = expense ? await updateExpense({ ...values, id: expense.id }) : await createExpense(values);
+    if (!result.ok) {
+      applyFieldErrors(result, form.setError);
+      toast.error(result.error);
+      return;
+    }
+    toast.success(result.message ?? "Saved");
+    emitDataChanged();
+    onDone(result.data.id);
+  }
+
   const onSubmit = form.handleSubmit((values) => {
     // With the switch on, both days are needed; the schema alone would save the expense without them.
     if (prepaidOn && (!values.prepaidFrom || !values.prepaidTo)) {
@@ -313,17 +329,17 @@ export function ExpenseForm({
       if (!values.prepaidTo) form.setError("prepaidTo", { message: "Pick the last day covered" });
       return;
     }
-    startTransition(async () => {
-      const result = expense ? await updateExpense({ ...values, id: expense.id }) : await createExpense(values);
-      if (!result.ok) {
-        applyFieldErrors(result, form.setError);
-        toast.error(result.error);
+    // A saved expense: say what will change and save only once that is confirmed. A new one saves straight away.
+    if (expense) {
+      const changes = expenseChanges(expense, values, changeLabels);
+      if (!changes.length) {
+        toast.info("Nothing to save");
         return;
       }
-      toast.success(result.message ?? "Saved");
-      emitDataChanged();
-      onDone(result.data.id);
-    });
+      setConfirming({ values, changes });
+      return;
+    }
+    startTransition(() => save(values));
   });
 
   const c = (path: FieldPath<ExpenseFormInput>) => confidence[path];
@@ -338,6 +354,11 @@ export function ExpenseForm({
       })),
     [projects],
   );
+  const changeLabels: ExpenseChangeLabels = {
+    category: (value) => categoryOptions.find((o) => o.value === value)?.label ?? value,
+    project: (id) => projects.find((p) => p.value === id)?.label ?? "Another project",
+    account: (id) => accountOptions.find((o) => o.value === id)?.label ?? "Another account",
+  };
 
   return (
     <form onSubmit={onSubmit} className="flex min-h-0 flex-1 flex-col" noValidate>
@@ -650,6 +671,28 @@ export function ExpenseForm({
           {isEdit ? "Save changes" : "Add expense"}
         </Button>
       </FormSheetFooter>
+      <ConfirmDialog
+        open={confirming !== null}
+        onOpenChange={(o) => !o && setConfirming(null)}
+        title="Save changes to this expense?"
+        description={
+          confirming ? (
+            <>
+              <span className="block">{expense?.number} changes as listed. Reports and balances use the new figures once it is saved.</span>
+              <span className="mt-2 block max-h-[45dvh] space-y-1 overflow-y-auto text-foreground [overflow-wrap:anywhere]">
+                {confirming.changes.map((line) => (
+                  <span key={line} className="block">
+                    {line}
+                  </span>
+                ))}
+              </span>
+            </>
+          ) : undefined
+        }
+        confirmLabel="Save changes"
+        destructive={false}
+        onConfirm={() => (confirming ? save(confirming.values) : undefined)}
+      />
     </form>
   );
 }

@@ -24,7 +24,13 @@ export type ExpenseRow = {
   id: string;
   number: string;
   vendor: string;
+  /**
+   * As shown. For a stock purchase whose item still exists: "Purchased Items" with the item's current
+   * name (purchaseExpenseDescription), whatever older records stored. Otherwise the stored text.
+   */
   description: string | null;
+  /** A stock purchase: how much was bought, in the item's unit (null when unknown). Null for other expenses. */
+  purchase?: { quantity: number | null; unit: string | null } | null;
   /** The stored value: a built-in (EXPENSE_CATEGORIES) or a custom category. */
   category: string;
   /** Its current name (renames show straight away), resolved on the server. */
@@ -96,6 +102,8 @@ export type ExpenseDetail = ExpenseRow & {
   receipt: FileDTO | null;
   ocr: { overall: number; source: string; fields: Record<string, number> } | null;
   item: { id: string; name: string; sku: string } | null;
+  /** A stock purchase: its purchase movement, edited through Edit purchase. Null for other expenses. */
+  movementId: string | null;
   quantity: number | null;
   unitCost: number | null;
   createdBy: { id: string; name: string } | null;

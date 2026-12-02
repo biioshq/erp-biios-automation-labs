@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Page, PageHeader } from "@/components/shared/page";
-import { getVendorNames } from "@/server/lookups";
+import { getVendorOptions } from "@/features/inventory/vendors/server";
+import { VENDOR_ADD_PERMISSIONS } from "@/features/inventory/vendors/permissions";
 import { getLastPurchases, getLedgerItems, getRecentOperations } from "@/features/inventory/ledger/queries";
 import { PurchaseView } from "@/features/inventory/ledger/components/purchase-view";
 import { RecentOperations } from "@/features/inventory/ledger/components/recent-operations";
@@ -16,9 +17,9 @@ export default async function PurchaseStockPage({ searchParams }: PageProps<"/in
   const user = await requireUser();
   if (!can(user, "inventory.purchase:view")) return <NoAccess eyebrow="Inventory" title="Purchase stock" />;
   const sp = await searchParams;
-  const [items, vendors, recent, lastPurchases] = await Promise.all([
+  const [items, vendorOptions, recent, lastPurchases] = await Promise.all([
     getLedgerItems(),
-    getVendorNames(),
+    getVendorOptions(),
     getRecentOperations("purchase"),
     getLastPurchases(),
   ]);
@@ -35,7 +36,8 @@ export default async function PurchaseStockPage({ searchParams }: PageProps<"/in
         key={`${one(sp.item) ?? ""}:${one(sp.quantity) ?? ""}`}
         items={items}
         lastPurchases={lastPurchases}
-        vendors={vendors}
+        vendorOptions={vendorOptions}
+        canAddVendor={VENDOR_ADD_PERMISSIONS.some((p) => can(user, p))}
         defaultItemId={one(sp.item)}
         defaultQuantity={Number.isFinite(quantity) && quantity > 0 ? quantity : undefined}
         recent={<RecentOperations title="Recent purchases" type="purchase" operations={recent} emptyText="No purchases yet. The first one you record shows up here." />}

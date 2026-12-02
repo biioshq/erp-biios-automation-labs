@@ -7,8 +7,6 @@ import { toast } from "sonner";
 import { ArrowDownToLine, History, PackagePlus, Percent, ReceiptText, StickyNote } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { Input } from "@/components/ui/input";
-import { Field, FieldLabel } from "@/components/ui/field";
 import { DateField, FormSection, NumberField, SelectField, TextField, TextareaField } from "@/components/forms/fields";
 import { Money } from "@/components/shared/money";
 import { StockStatusBadge } from "@/components/shared/status-badge";
@@ -38,6 +36,8 @@ import { ContextPlaceholder, ImpactRow, OperationForm, OperationLayout, SubmitBa
 import { PickerField, type PickerOption } from "./picker-field";
 import { MAX_UPLOAD_LABEL } from "@/features/files/prepare";
 import { formValidation } from "@/components/forms/form-options";
+import { VendorField } from "@/features/inventory/vendors/components/vendor-field";
+import { currentVendorName, EMPTY_VENDOR_OPTIONS, type VendorOptions } from "@/lib/vendors";
 
 const FORM_ID = "purchase-stock-form";
 
@@ -47,11 +47,16 @@ type AutoValues = Partial<Record<AutoField, string>> & { tax?: { cgst: number; s
 
 /**
  * What picking `item` fills in: the vendor, supplier GSTIN and HSN/SAC of its most recent purchase
- * (the vendor falls back to the item's own). Invoice number and dates are never copied.
+ * (the vendor falls back to the item's own). Invoice number and dates are never copied. A vendor
+ * renamed on the vendor list since fills in under its current name.
  */
-function fillFor(item: LedgerItem | undefined, last: LastPurchase | undefined): Record<AutoField, string> {
+function fillFor(
+  item: LedgerItem | undefined,
+  last: LastPurchase | undefined,
+  vendorOptions: VendorOptions = EMPTY_VENDOR_OPTIONS,
+): Record<AutoField, string> {
   return {
-    vendor: last?.vendor ?? item?.vendor ?? "",
+    vendor: currentVendorName(last?.vendor ?? item?.vendor ?? "", vendorOptions),
     "invoice.gstin": last?.gstin ?? "",
     "invoice.hsnSac": last?.hsnSac ?? "",
   };
@@ -60,8 +65,8 @@ function fillFor(item: LedgerItem | undefined, last: LastPurchase | undefined): 
 /** The last purchase came with a GST invoice worth filling from. */
 const hadInvoice = (last: LastPurchase | undefined) => Boolean(last && (last.gstin || last.hsnSac || last.rate !== null));
 
-function defaultsFor(item?: LedgerItem, quantity?: number, last?: LastPurchase): PurchaseFormInput {
-  const fill = fillFor(item, last);
+function defaultsFor(item?: LedgerItem, quantity?: number, last?: LastPurchase, vendorOptions?: VendorOptions): PurchaseFormInput {
+  const fill = fillFor(item, last, vendorOptions);
   return {
     itemId: item?.id as string,
     quantity: quantity as number,
@@ -88,7 +93,8 @@ function defaultsFor(item?: LedgerItem, quantity?: number, last?: LastPurchase):
 export function PurchaseView({
   items,
   lastPurchases = {},
-  vendors,
+  vendorOptions,
+  canAddVendor,
   defaultItemId,
   defaultQuantity,
   recent,
@@ -96,7 +102,10 @@ export function PurchaseView({
   items: LedgerItem[];
   /** Each item's most recent purchase, by item id. */
   lastPurchases?: Record<string, LastPurchase>;
-  vendors: string[];
+  /** What the Vendor dropdown offers. */
+  vendorOptions: VendorOptions;
+  /** May add vendors to the list from the dropdown. */
+  canAddVendor: boolean;
   defaultItemId?: string;
   defaultQuantity?: number;
   recent: React.ReactNode;
@@ -106,7 +115,7 @@ export function PurchaseView({
   const initialItem = items.find((i) => i.id === defaultItemId);
   // Fixed at mount: the props refresh on live updates, the form must not.
   const [initialLast] = useState(() => (initialItem ? lastPurchases[initialItem.id] : undefined));
-  const [initialFill] = useState(() => fillFor(initialItem, initialLast));
+  const [initialFill] = useState(() => fillFor(initialItem, initialLast, vendorOptions));
   const [showInvoice, setShowInvoice] = useState(() => hadInvoice(initialLast));
   /** What the form filled by itself (so picking another item may replace it; typed values stay). */
   const auto = useRef<AutoValues>(initialItem ? { ...initialFill } : {});
@@ -118,7 +127,7 @@ export function PurchaseView({
 
   const form = useForm<PurchaseFormInput, unknown, PurchaseFormValues>({
     resolver: zodResolver(purchaseFormSchema),
-    defaultValues: defaultsFor(initialItem, defaultQuantity, initialLast),
+    defaultValues: defaultsFor(initialItem, defaultQuantity, initialLast, vendorOptions),
     ...formValidation,
   });
   const { control, setValue, getValues } = form;
@@ -155,7 +164,7 @@ export function PurchaseView({
    */
   function fillFromLastPurchase(picked: LedgerItem, invoiceOn: boolean) {
     const last = lastPurchases[picked.id];
-    const fill = fillFor(picked, last);
+    const fill = fillFor(picked, last, vendorOptions);
     let filled = false;
     const fields: AutoField[] = ["vendor", "invoice.gstin", "invoice.hsnSac"];
     for (const field of fields) {
@@ -339,18 +348,14 @@ export function PurchaseView({
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field className="gap-1.5">
-              <FieldLabel htmlFor="vendor" className="text-[13px]">
-                Vendor
-              </FieldLabel>
-              <Input id="vendor" list="purchase-vendors" autoComplete="off" placeholder="Who supplied it" {...form.register("vendor")} />
-              <datalist id="purchase-vendors">
-                {vendors.map((v) => (
-                  <option key={v} value={v} />
-                ))}
-              </datalist>
-              {form.formState.errors.vendor ? <p className="text-xs text-destructive">{form.formState.errors.vendor.message}</p> : null}
-            </Field>
+            <VendorField
+              control={control}
+              name="vendor"
+              options={vendorOptions}
+              canAdd={canAddVendor}
+              placeholder="Who supplied it"
+              pastNote="Saved to your vendor list when you record the purchase."
+            />
             <DateField control={control} name="date" label="Purchase date" required />
           </div>
           <SelectField

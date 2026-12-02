@@ -22,17 +22,22 @@ import { removeItem } from "../actions";
 import type { ItemDetail } from "../types";
 import { AdjustStockDialog } from "./adjust-stock-dialog";
 import { ItemForm, type CategoryOption } from "./item-form";
+import type { VendorOptions } from "@/lib/vendors";
 
 /** Header actions for the item page: Buy more and the other stock links, adjust dialog, edit sheet, duplicate, archive. */
 export function ItemActions({
   item,
   categories,
-  vendors,
+  vendorOptions,
+  canAddVendor,
   subcategories = [],
 }: {
   item: ItemDetail;
   categories: CategoryOption[];
-  vendors: string[];
+  /** The edit form's Vendor dropdown. */
+  vendorOptions: VendorOptions;
+  /** May add vendors to the list from that dropdown. */
+  canAddVendor: boolean;
   subcategories?: string[];
 }) {
   const router = useRouter();
@@ -191,7 +196,8 @@ export function ItemActions({
             key={item.id}
             item={item}
             categories={categories}
-            vendors={vendors}
+            vendorOptions={vendorOptions}
+            canAddVendor={canAddVendor}
             subcategories={subcategories}
             onDone={() => setEditing(false)}
             onCancel={() => setEditing(false)}

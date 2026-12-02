@@ -22,6 +22,7 @@ import { formatDate, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useCan } from "@/components/current-user";
 import type { Paginated } from "@/lib/list-params";
+import { PurchaseEditButton, PURCHASE_EDIT_PERMISSION } from "@/features/inventory/ledger/components/purchase-edit-button";
 import type { MovementRow } from "../types";
 
 type Option = { value: string; label: string };
@@ -77,6 +78,9 @@ function MovementWhere({ m }: { m: MovementRow }) {
   );
 }
 
+/** A purchase whose item still exists can be corrected (the sheet checks what may change). */
+const editable = (m: MovementRow) => m.type === "purchase" && Boolean(m.item.id);
+
 /** One movement as a card on phones: date, item, type, signed quantity and where it went. */
 function MovementMobileRow({ m }: { m: MovementRow }) {
   return (
@@ -97,7 +101,10 @@ function MovementMobileRow({ m }: { m: MovementRow }) {
       {wastageNote(m) ? <p className="text-xs text-danger">{wastageNote(m)}</p> : null}
       <div className="flex items-center justify-between gap-3">
         <MovementTypeBadge type={m.type} />
-        <span className="tabular text-xs whitespace-nowrap text-muted-foreground">{formatDate(m.date)}</span>
+        <span className="flex items-center gap-1">
+          <span className="tabular text-xs whitespace-nowrap text-muted-foreground">{formatDate(m.date)}</span>
+          {editable(m) ? <PurchaseEditButton movementId={m.id} itemName={m.item.name} className="-my-2 -mr-2" /> : null}
+        </span>
       </div>
       <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
         {m.relocation ? (
@@ -135,6 +142,7 @@ export function MovementsView({
   const canExportMovements = useCan("inventory.movements:export");
   const canExportReport = useCan("finance.reports:export");
   const canExport = canExportMovements && canExportReport;
+  const canEditPurchases = useCan(PURCHASE_EDIT_PERMISSION);
 
   const columns = useMemo<ColumnDef<MovementRow>[]>(
     () => [
@@ -230,8 +238,21 @@ export function MovementsView({
           </span>
         ),
       },
+      ...(canEditPurchases
+        ? [
+            {
+              id: "actions",
+              meta: { align: "right", className: "w-12" },
+              header: () => <span className="sr-only">Actions</span>,
+              enableHiding: false,
+              enableSorting: false,
+              cell: ({ row }) =>
+                editable(row.original) ? <PurchaseEditButton movementId={row.original.id} itemName={row.original.item.name} className="-my-1" /> : null,
+            } satisfies ColumnDef<MovementRow>,
+          ]
+        : []),
     ],
-    [],
+    [canEditPurchases],
   );
 
   const filters: FilterDef[] = useMemo(

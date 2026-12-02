@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata } from "next";
 import { Page, PageHeader } from "@/components/shared/page";
 import { getVendorOptions } from "@/features/inventory/vendors/server";
@@ -5,6 +6,7 @@ import { VENDOR_ADD_PERMISSIONS } from "@/features/inventory/vendors/permissions
 import { getLastPurchases, getLedgerItems, getRecentOperations } from "@/features/inventory/ledger/queries";
 import { PurchaseView } from "@/features/inventory/ledger/components/purchase-view";
 import { RecentOperations } from "@/features/inventory/ledger/components/recent-operations";
+import { PurchaseEditFromLink } from "@/features/inventory/ledger/components/purchase-edit-button";
 import { can, requireUser } from "@/server/auth/session";
 import { NoAccess } from "@/components/shared/no-access";
 
@@ -42,6 +44,10 @@ export default async function PurchaseStockPage({ searchParams }: PageProps<"/in
         defaultQuantity={Number.isFinite(quantity) && quantity > 0 ? quantity : undefined}
         recent={<RecentOperations title="Recent purchases" type="purchase" operations={recent} emptyText="No purchases yet. The first one you record shows up here." />}
       />
+      {/* ?edit=<purchase id> opens that purchase's edit sheet. */}
+      <Suspense fallback={null}>
+        <PurchaseEditFromLink />
+      </Suspense>
     </Page>
   );
 }

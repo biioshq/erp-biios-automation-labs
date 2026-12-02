@@ -4,9 +4,11 @@ import { Section } from "@/components/shared/page";
 import { Money } from "@/components/shared/money";
 import { PROJECT_STAGES, labelOf, type MovementType } from "@/lib/constants";
 import { formatDate, formatNumber, formatRelative } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import type { RecentOperation } from "../types";
+import { PurchaseEditButton } from "./purchase-edit-button";
 
-/** The last few operations of one type, with a link to the full history. */
+/** The last few operations of one type, with a link to the full history. Purchases can be edited from here. */
 export function RecentOperations({
   title,
   operations,
@@ -57,7 +59,7 @@ export function RecentOperations({
                   {op.by ? ` · ${op.by}` : ""}
                 </p>
               </div>
-              <div className="tabular flex items-baseline gap-4 text-right text-sm">
+              <div className={cn("tabular flex gap-4 text-right text-sm", type === "purchase" ? "items-center" : "items-baseline")}>
                 <span className="font-semibold">
                   {formatNumber(op.quantity)} {op.item.unit}
                 </span>
@@ -65,6 +67,7 @@ export function RecentOperations({
                 <time dateTime={op.date} title={formatDate(op.date)} className="hidden w-24 text-xs text-muted-foreground sm:block">
                   {formatRelative(op.date)}
                 </time>
+                {type === "purchase" && op.item.id ? <PurchaseEditButton movementId={op.id} itemName={op.item.name} className="-my-1 -mr-2" /> : null}
               </div>
             </li>
           ))}

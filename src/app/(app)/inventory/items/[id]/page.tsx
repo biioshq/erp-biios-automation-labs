@@ -35,6 +35,7 @@ export default async function ItemPage({ params }: PageProps<"/inventory/items/[
       categories={categories}
       vendorOptions={vendorOptions}
       canAddVendor={VENDOR_ADD_PERMISSIONS.some((p) => can(user, p))}
+      canEditPurchases={can(user, "inventory.purchase:edit")}
       subcategories={subcategories}
     />
   );

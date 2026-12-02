@@ -24,7 +24,7 @@ import { GST_RATES } from "@/config/company";
 import { VendorField } from "@/features/inventory/vendors/components/vendor-field";
 import { getPurchaseEditVendorOptions } from "@/features/inventory/movements/actions";
 import { editPurchaseAction, getPurchaseForEdit } from "../actions";
-import { planPurchaseEdit, purchaseAmount, roundPrice, roundQty, sameMoney } from "../purchase-edit";
+import { editedPurchaseAmount, planPurchaseEdit, roundPrice, roundQty, sameMoney } from "../purchase-edit";
 import {
   DEFAULT_PURCHASE_PAYMENT_METHOD,
   PURCHASE_PAYMENT_METHODS,
@@ -333,8 +333,14 @@ function PurchaseEditForm({
   const taxable = showInvoice ? (invoice?.taxableAmount ?? 0) : 0;
   const invoiceSum = gstGrandTotal(invoice ?? {});
   const interState = isInterState(invoice?.gstin);
-  // What the expense will be: the GST invoice total when one with a taxable amount is entered, else quantity × price.
-  const expenseAmount = purchaseAmount(lineTotal, taxable > 0 ? invoiceSum : null);
+  // What the expense will be: the GST invoice total when one with a taxable amount is entered, else
+  // quantity × price; as saved when the quantity, price and invoice amounts are unchanged (as the server does).
+  const expenseAmount = expense
+    ? editedPurchaseAmount(
+        { amount: expense.amount, quantity: record.quantity, unitCost: record.unitPrice, invoice: record.invoice },
+        { quantity: entered ? quantity : 0, unitCost: entered ? price : 0, invoice: showInvoice ? (invoice ?? null) : null, invoiceTotal: taxable > 0 ? invoiceSum : null },
+      )
+    : lineTotal;
 
   const plan = entered
     ? planPurchaseEdit(

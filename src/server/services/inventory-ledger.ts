@@ -17,7 +17,7 @@ import { formatCurrency, formatNumber, round2 } from "@/lib/format";
 import { WASTAGE_REASONS, labelOf, type Department, type PaymentMethod, type ProjectStage, type WastageReason } from "@/lib/constants";
 import { OPENING_ON_HAND_NOTE, isOpeningOnHand } from "@/lib/inventory-opening";
 import { isPlaceholderVendor } from "@/lib/vendors";
-import { planPurchaseEdit, purchaseAmount, purchaseExpenseDescription, sameMoney } from "@/features/inventory/ledger/purchase-edit";
+import { editedPurchaseAmount, planPurchaseEdit, purchaseAmount, purchaseExpenseDescription, sameMoney } from "@/features/inventory/ledger/purchase-edit";
 import { QTY_EPS, poolsOf, roundPrice, roundQty, splitAssignment, splitRemoval } from "@/features/inventory/ledger/stock-cost";
 
 /**
@@ -444,7 +444,12 @@ export async function editPurchase(rawInput: EditPurchaseInput) {
 
     const total = round2(input.quantity * input.unitPrice);
     const invoice = input.invoice ? { ...input.invoice, total: input.invoice.total ?? total } : undefined;
-    const amount = purchaseAmount(total, invoice?.total);
+    const amount = expense
+      ? editedPurchaseAmount(
+          { amount: expense.amount, quantity: movement.quantity, unitCost: movement.unitCost ?? 0, invoice: movement.invoice ?? null },
+          { quantity: input.quantity, unitCost: input.unitPrice, invoice: invoice ?? null, invoiceTotal: invoice?.total },
+        )
+      : purchaseAmount(total, invoice?.total);
 
     // The expense editor's payment rules.
     const method = input.paymentMethod ?? (expense?.paymentMethod as PurchasePaymentMethod | undefined) ?? "bank_transfer";

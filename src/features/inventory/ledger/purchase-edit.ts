@@ -122,4 +122,28 @@ export function purchaseAmount(total: number, invoiceTotal: number | null | unde
 /** A tolerance for comparing money in rupees. */
 export const sameMoney = (a: number, b: number) => Math.abs(round2(a) - round2(b)) < 0.005;
 
+type InvoiceMoney = { taxableAmount?: number | null; cgst?: number | null; sgst?: number | null; igst?: number | null; cess?: number | null };
+
+/** Whether two GST invoices carry the same amounts (missing, empty and zero alike; no invoice counts as all zero). */
+export function sameInvoiceMoney(a: InvoiceMoney | null | undefined, b: InvoiceMoney | null | undefined) {
+  return (["taxableAmount", "cgst", "sgst", "igst", "cess"] as const).every((k) => sameMoney(a?.[k] ?? 0, b?.[k] ?? 0));
+}
+
+/**
+ * The expense amount after an edit. An edit that leaves the quantity, the price and the invoice's
+ * amounts alone keeps the amount as saved (older records may differ from today's arithmetic by a
+ * paisa, and a vendor or payment mode fix must not move money).
+ */
+export function editedPurchaseAmount(
+  saved: { amount: number; quantity: number; unitCost: number; invoice: InvoiceMoney | null },
+  next: { quantity: number; unitCost: number; invoice: InvoiceMoney | null; invoiceTotal: number | null | undefined },
+) {
+  const total = round2(roundQty(next.quantity) * roundPrice(next.unitCost));
+  const unchanged =
+    sameMoney(total, round2(roundQty(saved.quantity) * roundPrice(saved.unitCost))) &&
+    Boolean(saved.invoice) === Boolean(next.invoice) &&
+    sameInvoiceMoney(saved.invoice, next.invoice);
+  return unchanged ? saved.amount : purchaseAmount(total, next.invoiceTotal);
+}
+
 export { roundPrice, roundQty };

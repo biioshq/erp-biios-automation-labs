@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { getInventoryCategoryOptions, getVendorNames } from "@/server/lookups";
+import { getInventoryCategoryOptions } from "@/server/lookups";
+import { getVendorOptions } from "@/features/inventory/vendors/server";
+import { VENDOR_ADD_PERMISSIONS } from "@/features/inventory/vendors/permissions";
 import { getItemDetail, getItemSubcategories } from "@/features/inventory/items/queries";
 import { ItemDetailView } from "@/features/inventory/items/components/item-detail";
 import { can, getCurrentUser, requireUser } from "@/server/auth/session";
@@ -20,12 +22,20 @@ export default async function ItemPage({ params }: PageProps<"/inventory/items/[
   const user = await requireUser();
   if (!can(user, "inventory.items:view")) return <NoAccess eyebrow="Inventory" title="Item" />;
   const { id } = await params;
-  const [item, categories, vendors, subcategories] = await Promise.all([
+  const [item, categories, vendorOptions, subcategories] = await Promise.all([
     getItemDetail(id),
     getInventoryCategoryOptions(),
-    getVendorNames(),
+    getVendorOptions(),
     getItemSubcategories(),
   ]);
   if (!item) notFound();
-  return <ItemDetailView item={item} categories={categories} vendors={vendors} subcategories={subcategories} />;
+  return (
+    <ItemDetailView
+      item={item}
+      categories={categories}
+      vendorOptions={vendorOptions}
+      canAddVendor={VENDOR_ADD_PERMISSIONS.some((p) => can(user, p))}
+      subcategories={subcategories}
+    />
+  );
 }

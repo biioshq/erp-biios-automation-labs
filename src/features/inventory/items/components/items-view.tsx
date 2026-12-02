@@ -49,6 +49,7 @@ import { cn } from "@/lib/utils";
 import { fetchItem, removeItem } from "../actions";
 import type { ItemFormRecord, ItemRow } from "../types";
 import { ItemForm, type CategoryOption } from "./item-form";
+import type { VendorOptions } from "@/lib/vendors";
 import { ItemCard, OutOfStockHint } from "./item-card";
 import { ItemThumb } from "./item-photo";
 
@@ -64,12 +65,19 @@ export function ItemsView({
   data,
   categories,
   vendors,
+  vendorOptions,
+  canAddVendor,
   subcategories = [],
   layout,
 }: {
   data: Paginated<ItemRow>;
   categories: CategoryOption[];
+  /** Vendors of the items, for the Vendor filter of the list. */
   vendors: string[];
+  /** The add and edit form's Vendor dropdown. */
+  vendorOptions: VendorOptions;
+  /** May add vendors to the list from that dropdown. */
+  canAddVendor: boolean;
   /** Subcategories in use, for the filter and the form's suggestions. */
   subcategories?: string[];
   layout: Layout;
@@ -476,7 +484,8 @@ export function ItemsView({
             key={fromId ? `from:${fromId}` : "new"}
             template={fromId ? template : null}
             categories={categories}
-            vendors={vendors}
+            vendorOptions={vendorOptions}
+            canAddVendor={canAddVendor}
             subcategories={subcategories}
             onDone={() => setPanel(null)}
             onCancel={() => setPanel(null)}
@@ -496,7 +505,8 @@ export function ItemsView({
             key={record.id}
             item={record}
             categories={categories}
-            vendors={vendors}
+            vendorOptions={vendorOptions}
+            canAddVendor={canAddVendor}
             subcategories={subcategories}
             onDone={() => {
               setRecord(null);

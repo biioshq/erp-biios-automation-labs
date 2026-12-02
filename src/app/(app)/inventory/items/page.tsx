@@ -11,6 +11,8 @@ import { inventorySnapshot } from "@/server/services/metrics";
 import { getItemSubcategories, getItemVendors, listItems } from "@/features/inventory/items/queries";
 import { ITEM_FILTER_KEYS, ITEM_SORT_KEYS } from "@/features/inventory/items/schemas";
 import { ItemsView } from "@/features/inventory/items/components/items-view";
+import { getVendorOptions } from "@/features/inventory/vendors/server";
+import { VENDOR_ADD_PERMISSIONS } from "@/features/inventory/vendors/permissions";
 import { can, requireUser } from "@/server/auth/session";
 import { NoAccess } from "@/components/shared/no-access";
 
@@ -27,10 +29,11 @@ export default async function ItemsPage({ searchParams }: PageProps<"/inventory/
     defaultSort: { id: "name", desc: false },
   });
   const layout = sp.layout === "cards" ? "cards" : "table";
-  const [data, categories, vendors, subcategories, snapshot] = await Promise.all([
+  const [data, categories, vendors, vendorOptions, subcategories, snapshot] = await Promise.all([
     listItems(params),
     getInventoryCategoryOptions(),
     getItemVendors(),
+    getVendorOptions(),
     getItemSubcategories(),
     inventorySnapshot(),
   ]);
@@ -66,7 +69,15 @@ export default async function ItemsPage({ searchParams }: PageProps<"/inventory/
           </>
         }
       />
-      <ItemsView data={data} categories={categories} vendors={vendors} subcategories={subcategories} layout={layout} />
+      <ItemsView
+        data={data}
+        categories={categories}
+        vendors={vendors}
+        vendorOptions={vendorOptions}
+        canAddVendor={VENDOR_ADD_PERMISSIONS.some((p) => can(user, p))}
+        subcategories={subcategories}
+        layout={layout}
+      />
     </Page>
   );
 }

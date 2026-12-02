@@ -26,6 +26,8 @@ import type { ItemFormRecord } from "../types";
 import { formValidation } from "@/components/forms/form-options";
 import { SimilarItemsNotice, useSimilarItems } from "./similar-items-notice";
 import { MAX_ATTRIBUTES } from "../attributes";
+import { VendorField } from "../../vendors/components/vendor-field";
+import type { VendorOptions } from "@/lib/vendors";
 
 export type CategoryOption = { value: string; label: string; color: string };
 
@@ -83,7 +85,7 @@ function defaultsFrom(item?: ItemFormRecord | null, categoryId?: string): ItemFo
 
 type ItemControl = ReturnType<typeof useForm<ItemFormInput, unknown, ItemFormValues>>["control"];
 
-/** Text input with browser suggestions (known vendors, subcategories already in use). */
+/** Text input with browser suggestions (subcategories already in use). */
 function SuggestField({
   control,
   name,
@@ -93,7 +95,7 @@ function SuggestField({
   description,
 }: {
   control: ItemControl;
-  name: "vendor" | "subcategory";
+  name: "subcategory";
   label: string;
   placeholder: string;
   suggestions: string[];
@@ -206,7 +208,8 @@ export function ItemForm({
   item,
   template,
   categories,
-  vendors,
+  vendorOptions,
+  canAddVendor,
   subcategories = [],
   defaultCategoryId,
   onDone,
@@ -215,7 +218,10 @@ export function ItemForm({
   item?: ItemFormRecord | null;
   template?: ItemFormRecord | null;
   categories: CategoryOption[];
-  vendors: string[];
+  /** What the Vendor dropdown offers. */
+  vendorOptions: VendorOptions;
+  /** May add vendors to the list from the dropdown. */
+  canAddVendor: boolean;
   /** Subcategories already in use, offered as suggestions. */
   subcategories?: string[];
   defaultCategoryId?: string;
@@ -411,7 +417,15 @@ export function ItemForm({
           </div>
           <TextField control={control} name="location" label="Storage location" placeholder="Rack B, shelf 3" />
           <div className="grid gap-4 sm:grid-cols-2">
-            <SuggestField control={control} name="vendor" label="Vendor" placeholder="Who you buy it from" suggestions={vendors} />
+            {/* Shows the loaded vendor as stored, even an old name: updateItem keeps the vendor when the value is unchanged. */}
+            <VendorField
+              control={control}
+              name="vendor"
+              options={vendorOptions}
+              canAdd={canAddVendor}
+              placeholder="Who you buy it from"
+              pastNote="Saved to your vendor list when you save the item."
+            />
             <DateField control={control} name="purchaseDate" label="Purchase date" clearable />
           </div>
           <TextareaField control={control} name="description" label="Description" rows={3} placeholder="Grade, size, finish, supplier notes" />

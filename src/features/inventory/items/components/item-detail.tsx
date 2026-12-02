@@ -15,6 +15,7 @@ import type { ItemDetail, ItemMovementRow } from "../types";
 import { ItemActions } from "./item-actions";
 import { ItemPhotoPanel } from "./item-photo-panel";
 import type { CategoryOption } from "./item-form";
+import type { VendorOptions } from "@/lib/vendors";
 import { PriceTrendChart } from "./price-trend-chart";
 
 function Figure({ label, value, hint, tone, big }: { label: string; value: React.ReactNode; hint?: React.ReactNode; tone?: "success" | "warning" | "danger"; big?: boolean }) {
@@ -127,12 +128,16 @@ function OutlookFact({ item }: { item: ItemDetail }) {
 export function ItemDetailView({
   item,
   categories,
-  vendors,
+  vendorOptions,
+  canAddVendor,
   subcategories = [],
 }: {
   item: ItemDetail;
   categories: CategoryOption[];
-  vendors: string[];
+  /** The edit form's Vendor dropdown. */
+  vendorOptions: VendorOptions;
+  /** May add vendors to the list from that dropdown. */
+  canAddVendor: boolean;
   subcategories?: string[];
 }) {
   const unit = labelOf(INVENTORY_UNITS, item.unit).toLowerCase();
@@ -176,7 +181,7 @@ export function ItemDetailView({
             ) : null}
           </span>
         }
-        actions={<ItemActions item={item} categories={categories} vendors={vendors} subcategories={subcategories} />}
+        actions={<ItemActions item={item} categories={categories} vendorOptions={vendorOptions} canAddVendor={canAddVendor} subcategories={subcategories} />}
       />
 
       {item.status === "low_stock" ? (

@@ -17,6 +17,9 @@ import { setVendorHidden } from "../actions";
 import type { VendorRow } from "../types";
 import { VendorDialog } from "./vendor-dialog";
 
+/** Long enough to reach the Undo button, as on the expenses list. */
+const UNDO_TOAST_MS = 20_000;
+
 const plural = (n: number, one: string, many: string) => `${formatNumber(n)} ${n === 1 ? one : many}`;
 
 const addedText = (v: VendorRow) =>
@@ -72,6 +75,7 @@ export function VendorsView({ rows: initial, canAdd, canEdit }: { rows: VendorRo
       emitDataChanged();
       if (hidden) {
         toast.success(`${vendor.name} hidden from the Vendor dropdown`, {
+          duration: UNDO_TOAST_MS,
           action: { label: "Undo", onClick: () => setHidden(vendor, false) },
         });
       } else {
@@ -89,15 +93,15 @@ export function VendorsView({ rows: initial, canAdd, canEdit }: { rows: VendorRo
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-52">
-          <DropdownMenuItem onSelect={() => open("edit", v.id)}>
+          <DropdownMenuItem className="max-md:min-h-11" onSelect={() => open("edit", v.id)}>
             <Pencil /> Rename
           </DropdownMenuItem>
           {v.hidden ? (
-            <DropdownMenuItem onSelect={() => setHidden(v, false)}>
+            <DropdownMenuItem className="max-md:min-h-11" onSelect={() => setHidden(v, false)}>
               <Eye /> Show in the dropdown
             </DropdownMenuItem>
           ) : (
-            <DropdownMenuItem onSelect={() => setHidden(v, true)}>
+            <DropdownMenuItem className="max-md:min-h-11" onSelect={() => setHidden(v, true)}>
               <EyeOff /> Hide from the dropdown
             </DropdownMenuItem>
           )}

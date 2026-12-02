@@ -75,7 +75,7 @@ export function VendorDialog({
                 : "The name is saved to your vendor list and offered in the Vendor dropdown from now on."}
             </DialogDescription>
           </DialogHeader>
-          <TextField control={form.control} name="name" label="Vendor name" required autoFocus placeholder="Sharma Traders" />
+          <TextField control={form.control} name="name" label="Vendor name" required autoFocus placeholder="Sharma Traders" inputClassName="max-md:h-11" />
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={pending} className="max-md:h-11">
               Cancel

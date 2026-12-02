@@ -35,7 +35,9 @@ const vendorKey = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase
  * Product names are left out: a value that is the name or SKU of an inventory item (an expense
  * whose Vendor column held the product, for example) is never offered as a vendor, and neither
  * are the placeholders the app writes when no vendor was given. Saved vendors were added on purpose
- * and always show; hidden ones and the old names of renamed ones do not.
+ * and always show, on top of `limit` names from the records. Hiding or renaming a saved vendor only
+ * changes the saved block: a name that recorded expenses, purchases or items carry still shows, so
+ * report filters and suggestions can still find those records.
  */
 export async function getVendorNames(limit = 300): Promise<string[]> {
   await connectDB();
@@ -60,22 +62,23 @@ export async function getVendorNames(limit = 300): Promise<string[]> {
     if (item.name) products.add(vendorKey(item.name));
     if (item.sku) products.add(vendorKey(item.sku));
   }
-  const seen = new Set<string>(saved.skip);
+  const seen = new Set<string>();
   const out: string[] = [];
   for (const name of saved.names) {
     const key = vendorKey(name);
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(name);
-    if (out.length >= limit) return out;
   }
+  // The records' names get their own `limit`: a long saved list never pushes out the most used payees.
+  const cap = out.length + limit;
   for (const name of [...fromExpenses.map((v) => v._id), ...(fromPurchases as string[]), ...(fromItems as string[])]) {
+    if (out.length >= cap) break;
     if (typeof name !== "string" || !name.trim()) continue;
     const key = vendorKey(name);
     if (seen.has(key) || products.has(key) || PLACEHOLDER_VENDORS.has(key)) continue;
     seen.add(key);
     out.push(name.trim());
-    if (out.length >= limit) break;
   }
   return out;
 }

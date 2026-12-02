@@ -190,8 +190,9 @@ export const updateItem = defineAction(
     if (fields.minStock !== existing.minStock) {
       await notifyStockLevel(existing, { ...existing, minStock: fields.minStock });
     }
-    // A vendor chosen here is on the vendor list from now on (best effort: the item is saved).
-    if (!keepVendor && vendor) await rememberVendor(vendor, user);
+    // The item's vendor is on the vendor list from now on (best effort: the item is saved). Also when
+    // the vendor did not change: picking an item's own earlier vendor in the dropdown promises that.
+    if (vendor) await rememberVendor(vendor, user);
     return { id: input.id, status: getStockStatus(roundQty(existing.available), fields.minStock) };
   },
   { permission: "inventory.items:edit", revalidate: REVALIDATE, message: "Item updated" },

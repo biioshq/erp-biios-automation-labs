@@ -69,7 +69,7 @@ export const INVENTORY_RESOURCES: PermissionResource[] = [
     group: "Stock operations",
     label: "Vendors",
     description:
-      "The vendor list offered in the Vendor dropdown. Create covers adding a vendor on the Vendors page (anyone who can purchase stock can also add one from the dropdown). Edit covers renaming a vendor and hiding or showing it.",
+      "The vendor list offered in the Vendor dropdown. Anyone who can purchase stock can also see the Vendors page. Create covers adding a vendor; anyone who can purchase stock, or add or edit items, can also add one, on the Vendors page or from the dropdown. Edit covers renaming a vendor and hiding or showing it.",
     actions: ["view", "create", "edit"],
     memberDefault: ["view", "create", "edit"],
   },

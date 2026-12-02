@@ -86,16 +86,9 @@ export async function getVendorOptions(): Promise<VendorOptions> {
   return { saved, past: past.slice(0, PAST_LIMIT), aliases };
 }
 
-/** Saved vendors for the other forms' suggestions: visible names, and keys to leave out (hidden vendors and old names). */
-export async function getSavedVendorNames(): Promise<{ names: string[]; skip: Set<string> }> {
+/** Saved vendors (not hidden), A to Z, for the other forms' suggestions and the report filters. */
+export async function getSavedVendorNames(): Promise<{ names: string[] }> {
   await connectDB();
-  const vendors = await Vendor.find({}, { name: 1, key: 1, formerKeys: 1, hiddenAt: 1 }).sort({ name: 1 }).collation({ locale: "en", strength: 2 }).lean();
-  const names: string[] = [];
-  const skip = new Set<string>();
-  for (const v of vendors) {
-    for (const k of v.formerKeys ?? []) if (k !== v.key) skip.add(k);
-    if (v.hiddenAt) skip.add(v.key);
-    else names.push(v.name);
-  }
-  return { names, skip };
+  const vendors = await Vendor.find({ hiddenAt: null }, { name: 1 }).sort({ name: 1 }).collation({ locale: "en", strength: 2 }).lean();
+  return { names: vendors.map((v) => v.name) };
 }

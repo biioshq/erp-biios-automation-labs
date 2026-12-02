@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useMemo, useRef, useState, useTransition } from "react";
 import { Controller, type Control, type FieldPath, type FieldValues } from "react-hook-form";
 import { toast } from "sonner";
 import { ChevronsUpDown, Plus, X } from "lucide-react";
@@ -63,6 +63,8 @@ export function VendorField<T extends FieldValues>({
   const [saving, startSaving] = useTransition();
   /** Vendors added from this field, shown before the page brings the list back with them. */
   const [added, setAdded] = useState<string[]>([]);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const draftRef = useRef<HTMLInputElement | null>(null);
 
   const lists = useMemo(() => {
     const savedByKey = new Map<string, string>();
@@ -87,6 +89,8 @@ export function VendorField<T extends FieldValues>({
   }, [options, added]);
 
   function openChange(next: boolean) {
+    // A save in progress keeps the panel open, so its result (the vendor, or the error) lands where the person is looking.
+    if (!next && saving) return;
     setOpen(next);
     if (!next) {
       setSearch("");
@@ -118,6 +122,8 @@ export function VendorField<T extends FieldValues>({
         const clear = () => {
           field.onChange("");
           onSelected?.(undefined);
+          // The clear button goes away with the value: keep the keyboard on the field.
+          triggerRef.current?.focus();
         };
 
         const save = () => {
@@ -142,6 +148,8 @@ export function VendorField<T extends FieldValues>({
             const result = await addVendor({ name: clean });
             if (!result.ok) {
               setDraftError(result.fieldErrors?.name?.[0] ?? result.error);
+              // Back in the name box (Save, if clicked, was disabled while saving and lost the focus).
+              window.requestAnimationFrame(() => draftRef.current?.focus());
               return;
             }
             const saved = result.data;
@@ -185,7 +193,10 @@ export function VendorField<T extends FieldValues>({
                 <PopoverTrigger asChild>
                   <Button
                     id={name}
-                    ref={field.ref}
+                    ref={(el) => {
+                      triggerRef.current = el;
+                      field.ref(el);
+                    }}
                     type="button"
                     variant="outline"
                     role="combobox"
@@ -221,6 +232,9 @@ export function VendorField<T extends FieldValues>({
               <PopoverContent
                 className="w-(--radix-popover-trigger-width) min-w-[min(18rem,calc(100vw-2rem))] p-0"
                 align="start"
+                onInteractOutside={(event) => {
+                  if (saving) event.preventDefault();
+                }}
                 onEscapeKeyDown={(event) => {
                   // Escape in the add panel goes back to the list; the popover stays open.
                   if (adding) {
@@ -238,12 +252,15 @@ export function VendorField<T extends FieldValues>({
                       </label>
                       <Input
                         id={`${name}-new-vendor`}
+                        ref={draftRef}
                         autoFocus
                         autoComplete="off"
                         value={draft}
                         maxLength={VENDOR_NAME_MAX}
                         placeholder="Sharma Traders"
-                        disabled={saving}
+                        // Read-only rather than disabled while saving: a disabled box loses the keyboard focus.
+                        readOnly={saving}
+                        aria-busy={saving || undefined}
                         aria-invalid={draftError ? true : undefined}
                         aria-describedby={`${name}-new-vendor-note`}
                         onChange={(event) => {

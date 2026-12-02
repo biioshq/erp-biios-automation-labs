@@ -222,7 +222,11 @@ export function VendorsView({ rows: initial, canAdd, canEdit }: { rows: VendorRo
       <EmptyState
         icon={EyeOff}
         title={hiddenCount === 1 ? "The only vendor is hidden" : "All vendors are hidden"}
-        description="Hidden vendors are not offered in the Vendor dropdown. Show them to rename one or offer it again."
+        description={
+          canEdit
+            ? "Hidden vendors are not offered in the Vendor dropdown. Show them to rename one or offer it again."
+            : "Hidden vendors are not offered in the Vendor dropdown."
+        }
         action={
           <Button variant="outline" onClick={() => setShowHidden(true)} className="max-md:h-11">
             <Eye /> Show hidden ({formatNumber(hiddenCount)})

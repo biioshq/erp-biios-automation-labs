@@ -143,7 +143,7 @@ export function VendorsView({ rows: initial, canAdd, canEdit }: { rows: VendorRo
           row.original.purchases > 0 ? (
             <span className="tabular font-medium">{formatNumber(row.original.purchases)}</span>
           ) : (
-            <span className="tabular text-muted-foreground/60">0</span>
+            <span className="tabular text-muted-foreground">0</span>
           ),
       },
       {
@@ -156,7 +156,7 @@ export function VendorsView({ rows: initial, canAdd, canEdit }: { rows: VendorRo
           row.original.lastPurchaseAt ? (
             <span className="tabular whitespace-nowrap">{formatDate(row.original.lastPurchaseAt)}</span>
           ) : (
-            <span className="text-muted-foreground/60">No purchases</span>
+            <span className="text-muted-foreground">No purchases</span>
           ),
       },
       {
@@ -169,7 +169,7 @@ export function VendorsView({ rows: initial, canAdd, canEdit }: { rows: VendorRo
           row.original.items > 0 ? (
             <span className="tabular font-medium">{formatNumber(row.original.items)}</span>
           ) : (
-            <span className="tabular text-muted-foreground/60">0</span>
+            <span className="tabular text-muted-foreground">0</span>
           ),
       },
       {

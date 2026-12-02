@@ -129,7 +129,6 @@ export const editPurchaseAction = defineAction(
           : undefined,
         note: input.note,
       },
-      user.id,
     );
     await rememberVendor(input.vendor, user);
     if (r.expenseBefore && r.expenseAfter) {

@@ -426,7 +426,7 @@ function setOrUnset(fields: Record<string, unknown>) {
  *   and the amount never goes below what was already paid.
  * - The item's last price, purchase date and vendor follow its newest purchase.
  */
-export async function editPurchase(rawInput: EditPurchaseInput, userId: string) {
+export async function editPurchase(rawInput: EditPurchaseInput) {
   const input = { ...rawInput, quantity: roundQty(rawInput.quantity), unitPrice: roundPrice(rawInput.unitPrice) };
   if ((input.paymentMethod as string | undefined) === "stock") throw new AppError("Pick how the purchase was paid.");
   if (!Types.ObjectId.isValid(input.movementId)) throw notFound("The purchase");

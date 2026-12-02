@@ -6,6 +6,7 @@ import type { PermissionResource } from "./types";
  * set item photos, purchase, assign, return, move and relocate stock, record wastage and export
  * the movement history. Only admins could archive or delete an item, remove an item photo,
  * delete a category or import items (members saw the Import page with a note instead).
+ * Editing a saved purchase came later (2026-12) with the same member default as editing expenses.
  * The vendor list came later (2026-12): members may view, add, rename and hide vendors, as with
  * categories. Anyone who may purchase stock can add a vendor from the Vendor dropdown and see the list.
  */
@@ -59,9 +60,10 @@ export const INVENTORY_RESOURCES: PermissionResource[] = [
     module: "inventory",
     group: "Stock operations",
     label: "Purchase stock",
-    description: "Recording stock bought, with its receipt. A purchase also adds an expense.",
-    actions: ["view", "create"],
-    memberDefault: ["view", "create"],
+    description:
+      "Recording stock bought, with its receipt. A purchase also adds an expense. Edit covers correcting a saved purchase (quantity, price, payment mode, vendor, date, GST invoice, note), which updates its expense and the stock together.",
+    actions: ["view", "create", "edit"],
+    memberDefault: ["view", "create", "edit"],
   },
   {
     key: "inventory.vendors",

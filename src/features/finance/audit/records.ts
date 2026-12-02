@@ -99,6 +99,25 @@ export function expenseEdited(before: ExpenseLike, after: ExpenseLike): AuditEnt
   };
 }
 
+/**
+ * A stock purchase corrected from inventory: its expense's changes, plus the quantity and unit price
+ * of the purchase (which live on the purchase, not the expense). Null when nothing changed.
+ */
+export function purchaseEdited(
+  before: ExpenseLike,
+  after: ExpenseLike,
+  line: { before: { quantity: number; unitCost: number }; after: { quantity: number; unitCost: number } },
+): AuditEntry | null {
+  const changes = [...diffSnapshots(expenseSnapshot(before), expenseSnapshot(after)), ...diffSnapshots(line.before, line.after)];
+  if (!changes.length) return null;
+  return {
+    action: "edited",
+    entity: { type: "expense", id: after._id, label: expenseLabel(after) },
+    changes,
+    note: "Stock purchase corrected from inventory",
+  };
+}
+
 export function expenseDeleted(e: ExpenseLike): AuditEntry {
   return {
     action: "deleted",

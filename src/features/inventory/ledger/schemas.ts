@@ -52,6 +52,32 @@ export const purchaseFormSchema = z
 export type PurchaseFormInput = z.input<typeof purchaseFormSchema>;
 export type PurchaseFormValues = z.output<typeof purchaseFormSchema>;
 
+/**
+ * Editing a saved purchase. The item can't change (a purchase of the wrong item is not an edit).
+ * `expectedUpdatedAt` is the purchase as the form loaded it: the edit applies only to that version,
+ * so a second save of the same edit, or someone else's edit in between, never applies twice.
+ */
+export const purchaseEditSchema = z
+  .object({
+    movementId: objectId,
+    expectedUpdatedAt: z.string().nullable(),
+    quantity: stockQuantity,
+    // Zero for opening stock or a purchase saved with no cost, which keep their price.
+    unitPrice: z.number({ error: "Enter the unit price" }).finite().min(0, "Cannot be negative"),
+    vendor: optionalText(200),
+    date: dateInput,
+    paymentMethod: purchasePaymentMethod,
+    invoice: invoiceSchema,
+    note: optionalText(1000),
+  })
+  .superRefine((v, ctx) => {
+    for (const issue of gstIssues(v.invoice)) ctx.addIssue({ code: "custom", path: ["invoice", issue.field], message: issue.message });
+  });
+export type PurchaseEditInput = z.input<typeof purchaseEditSchema>;
+export type PurchaseEditValues = z.output<typeof purchaseEditSchema>;
+
+export const movementIdSchema = z.object({ movementId: objectId });
+
 export function invoiceTotal(g: PurchaseFormInput["invoice"] | undefined) {
   return gstGrandTotal(g ?? {});
 }

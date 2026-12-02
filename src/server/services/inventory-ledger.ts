@@ -13,9 +13,11 @@ import {
 } from "@/server/models";
 import { nextNumber } from "@/server/services/numbering";
 import { notifyStockLevel } from "@/server/services/notifications";
-import { formatNumber, round2 } from "@/lib/format";
+import { formatCurrency, formatNumber, round2 } from "@/lib/format";
 import { WASTAGE_REASONS, labelOf, type Department, type PaymentMethod, type ProjectStage, type WastageReason } from "@/lib/constants";
-import { OPENING_ON_HAND_NOTE } from "@/lib/inventory-opening";
+import { OPENING_ON_HAND_NOTE, isOpeningOnHand } from "@/lib/inventory-opening";
+import { isPlaceholderVendor } from "@/lib/vendors";
+import { planPurchaseEdit, purchaseAmount, purchaseExpenseDescription, sameMoney } from "@/features/inventory/ledger/purchase-edit";
 import { QTY_EPS, poolsOf, roundPrice, roundQty, splitAssignment, splitRemoval } from "@/features/inventory/ledger/stock-cost";
 
 /**
@@ -277,7 +279,7 @@ export async function purchaseStock(rawInput: PurchaseStockInput, userId: string
       const total = round2(input.quantity * input.unitPrice);
       const invoice = input.invoice ? { ...input.invoice, total: input.invoice.total ?? total } : undefined;
       // What was paid: the invoice grand total (GST included) when one was entered, else quantity × price.
-      const amount = round2(invoice?.total && invoice.total > 0 ? invoice.total : total);
+      const amount = purchaseAmount(total, invoice?.total);
       const movementId = new Types.ObjectId();
       const expenseId = !input.onHand && amount > 0 ? new Types.ObjectId() : undefined;
 
@@ -290,25 +292,12 @@ export async function purchaseStock(rawInput: PurchaseStockInput, userId: string
               number,
               vendor: input.vendor || before.vendor || "Stock purchase",
               category: "inventory",
-              description: `${formatNumber(input.quantity)} ${after.unit ?? "pcs"} ${after.name}`,
+              description: purchaseExpenseDescription(after.name),
               amount,
               date: input.date,
               paymentMethod: input.paymentMethod ?? "bank_transfer",
               notes: input.note,
-              gst: invoice
-                ? {
-                    gstin: invoice.gstin,
-                    invoiceNumber: invoice.number,
-                    invoiceDate: invoice.date,
-                    taxableAmount: invoice.taxableAmount ?? 0,
-                    cgst: invoice.cgst ?? 0,
-                    sgst: invoice.sgst ?? 0,
-                    igst: invoice.igst ?? 0,
-                    cess: invoice.cess ?? 0,
-                    hsnSac: invoice.hsnSac,
-                    grandTotal: invoice.total ?? 0,
-                  }
-                : undefined,
+              gst: purchaseExpenseGst(invoice),
               receipt: input.receiptFileId ? oid(input.receiptFileId) : undefined,
               source: "inventory_purchase",
               item: after._id,
@@ -356,6 +345,281 @@ export async function purchaseStock(rawInput: PurchaseStockInput, userId: string
 
   await notifyStockLevel(result.before, result.after);
   return { item: result.after, movement: result.movement, expenseId: result.expenseId, expenseAmount: result.expenseAmount };
+}
+
+/** The GST section of a purchase's expense, from the purchase invoice. */
+function purchaseExpenseGst(invoice: PurchaseStockInput["invoice"] | undefined) {
+  if (!invoice) return undefined;
+  return {
+    gstin: invoice.gstin,
+    invoiceNumber: invoice.number,
+    invoiceDate: invoice.date,
+    taxableAmount: invoice.taxableAmount ?? 0,
+    cgst: invoice.cgst ?? 0,
+    sgst: invoice.sgst ?? 0,
+    igst: invoice.igst ?? 0,
+    cess: invoice.cess ?? 0,
+    hsnSac: invoice.hsnSac,
+    grandTotal: invoice.total ?? 0,
+  };
+}
+
+/* Edit a purchase */
+
+export type EditPurchaseInput = {
+  movementId: string;
+  /** The purchase as the form loaded it (its updatedAt, ISO): the edit applies only to that version. */
+  expectedUpdatedAt: string | null;
+  quantity: number;
+  unitPrice: number;
+  vendor?: string;
+  date: Date;
+  /** How it was paid. Ignored for a purchase that booked no expense. */
+  paymentMethod?: PurchasePaymentMethod;
+  /** The GST invoice; undefined removes it. */
+  invoice?: PurchaseStockInput["invoice"];
+  note?: string;
+};
+
+/** The vendor the edit form shows for a purchase: the movement's, else a real name its expense carries. */
+export function purchaseVendorShown(movement: { vendor?: string | null }, expense: { vendor?: string | null } | null) {
+  if (movement.vendor?.trim()) return movement.vendor.trim();
+  const fallback = expense?.vendor?.trim();
+  return fallback && !isPlaceholderVendor(fallback) ? fallback : "";
+}
+
+/** Puts a document's fields back as they were: set the old values, unset the ones that were missing. */
+function restoreFields(before: Record<string, unknown>, keys: string[]) {
+  const $set: Record<string, unknown> = {};
+  const $unset: Record<string, 1> = {};
+  for (const key of keys) {
+    if (before[key] === undefined || before[key] === null) $unset[key] = 1;
+    else $set[key] = before[key];
+  }
+  return { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}) };
+}
+
+/** Splits a field map into $set (values) and $unset (undefined or empty), for an update. */
+function setOrUnset(fields: Record<string, unknown>) {
+  const $set: Record<string, unknown> = {};
+  const $unset: Record<string, 1> = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === undefined || value === null || value === "") $unset[key] = 1;
+    else $set[key] = value;
+  }
+  return { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}) };
+}
+
+/**
+ * Corrects a saved stock purchase in place: its movement, the expense it booked and the item's stock
+ * and average cost, together (one transaction, or undo steps where there is none). Nothing new is
+ * created: the same movement and expense (and expense number) are updated, so nothing is counted twice.
+ *
+ * - Quantity and unit price: stock on hand changes by the difference in units, and its value by the
+ *   difference in cost (planPurchaseEdit), so the average cost of the stock still in storage moves.
+ *   Units already assigned keep the cost they went out at. The balance this purchase and every later
+ *   movement of the item recorded shifts by the same number of units, so the history still adds up.
+ *   Opening stock already on hand, and a purchase saved with no expense, keep their quantity and price.
+ * - Payment mode, vendor, date, GST invoice and note: copied to the movement and the expense. The
+ *   expense keeps the rules of the expense editor: once payments are recorded against it, or it is
+ *   matched to a bank statement line, its payment mode stays; a matched one also keeps its amount,
+ *   and the amount never goes below what was already paid.
+ * - The item's last price, purchase date and vendor follow its newest purchase.
+ */
+export async function editPurchase(rawInput: EditPurchaseInput, userId: string) {
+  const input = { ...rawInput, quantity: roundQty(rawInput.quantity), unitPrice: roundPrice(rawInput.unitPrice) };
+  if ((input.paymentMethod as string | undefined) === "stock") throw new AppError("Pick how the purchase was paid.");
+  if (!Types.ObjectId.isValid(input.movementId)) throw notFound("The purchase");
+
+  const result = await runAtomic(async (uow) => {
+    const session = uow.session;
+    const movement = await InventoryMovement.findById(input.movementId, null, { session }).lean();
+    if (!movement || movement.type !== "purchase") throw notFound("The purchase");
+    const stamp = movement.updatedAt ? new Date(movement.updatedAt).toISOString() : null;
+    if (stamp !== (input.expectedUpdatedAt ?? null)) {
+      throw new AppError("This purchase changed since you opened it. Open it again and redo your change.", "conflict");
+    }
+    const expense = movement.expense ? await Expense.findById(movement.expense, null, { session }).lean() : null;
+    const opening = isOpeningOnHand(movement);
+
+    const total = round2(input.quantity * input.unitPrice);
+    const invoice = input.invoice ? { ...input.invoice, total: input.invoice.total ?? total } : undefined;
+    const amount = purchaseAmount(total, invoice?.total);
+
+    // The expense editor's payment rules.
+    const method = input.paymentMethod ?? (expense?.paymentMethod as PurchasePaymentMethod | undefined) ?? "bank_transfer";
+    if (expense) {
+      const explicit = Array.isArray(expense.payments);
+      const paid = explicit ? round2((expense.payments ?? []).reduce((sum, p) => sum + (p.amount ?? 0), 0)) : 0;
+      const bankMatched = !explicit && Boolean(expense.bankTransaction);
+      if ((explicit || bankMatched) && method !== expense.paymentMethod) {
+        throw new AppError(
+          bankMatched
+            ? `${expense.number} is matched to a bank statement line, so its payment mode can't change. Unmatch it in Bank statements first.`
+            : `Payments are recorded against ${expense.number}, so its payment mode can't change here. Change the payments in Expenses.`,
+          "conflict",
+          { paymentMethod: ["Fixed by the recorded payments"] },
+        );
+      }
+      if (bankMatched && !sameMoney(amount, expense.amount)) {
+        throw new AppError(
+          `${expense.number} is matched to a bank statement line of ${formatCurrency(expense.amount, { exact: true })}, so the amount can't change. Unmatch it in Bank statements first.`,
+          "conflict",
+          { unitPrice: ["Fixed by the bank match"] },
+        );
+      }
+      if (explicit && amount < paid - 0.005) {
+        throw new AppError(`${formatCurrency(paid, { exact: true })} is already paid against ${expense.number}, so the amount can't go below that.`, "conflict", {
+          unitPrice: ["Below what was paid"],
+        });
+      }
+    }
+
+    // The vendor: a name typed in the form, or what the purchase had when the form showed it unchanged.
+    const shownVendor = purchaseVendorShown(movement, expense);
+    const vendorChanged = (input.vendor ?? "") !== shownVendor;
+
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const before = await InventoryItem.findById(movement.item, null, { session }).lean();
+      if (!before) throw notFound("The inventory item");
+
+      // The least stock on hand recorded by this purchase and the movements after it, and the newest one now.
+      const [span] = await InventoryMovement.aggregate<{ lowest: number | null; lastId: Types.ObjectId }>(
+        [
+          { $match: { item: movement.item, _id: { $gte: movement._id } } },
+          { $group: { _id: null, lowest: { $min: "$balance.available" }, lastId: { $max: "$_id" } } },
+        ],
+        { session },
+      );
+      const plan = planPurchaseEdit(
+        before,
+        { quantity: movement.quantity, unitCost: movement.unitCost ?? 0 },
+        { quantity: input.quantity, unitCost: input.unitPrice },
+        { lowestBalance: span?.lowest ?? null, lockedCost: opening || !expense },
+      );
+      if (!plan.ok) {
+        throw new AppError(plan.reason, "conflict", plan.minQuantity !== undefined ? { quantity: [plan.reason] } : { unitPrice: [plan.reason] });
+      }
+      const d = plan.quantityDelta;
+      const costChanged = d !== 0 || !sameMoney(plan.valueDelta, 0);
+
+      // The item's last price, purchase date and vendor follow its newest purchase (by date, then as recorded).
+      const others = await InventoryMovement.findOne({ item: movement.item, type: "purchase", _id: { $ne: movement._id } }, { date: 1, unitCost: 1 }, { session })
+        .sort({ date: -1, _id: -1 })
+        .lean();
+      const newDate = new Date(input.date).getTime();
+      const later = (a: { date: Date; _id: Types.ObjectId }, b: { date: Date; _id: Types.ObjectId }) =>
+        new Date(a.date).getTime() > new Date(b.date).getTime() || (new Date(a.date).getTime() === new Date(b.date).getTime() && String(a._id) > String(b._id));
+      const wasNewest = !others || later({ date: movement.date, _id: movement._id }, others);
+      const isNewest = !others || later({ date: input.date, _id: movement._id }, others);
+      const itemSet: Record<string, unknown> = {};
+      if (isNewest) {
+        itemSet.lastPurchasePrice = input.unitPrice;
+        itemSet.purchaseDate = input.date;
+        if (vendorChanged && input.vendor) itemSet.vendor = input.vendor;
+      } else if (wasNewest && others) {
+        itemSet.lastPurchasePrice = others.unitCost ?? 0;
+        itemSet.purchaseDate = others.date;
+      }
+      const touchesItem =
+        costChanged ||
+        ((wasNewest || isNewest) &&
+          (input.unitPrice !== (movement.unitCost ?? 0) || newDate !== new Date(movement.date).getTime() || "vendor" in itemSet));
+
+      let after = before;
+      if (touchesItem) {
+        const deltas: Record<string, number> = d !== 0 ? { available: d, quantity: d } : {};
+        const set: Record<string, unknown> = { ...(costChanged ? { unitPrice: plan.unitPrice } : {}), ...((wasNewest || isNewest) ? itemSet : {}) };
+        const updated = await InventoryItem.findOneAndUpdate(guardOf(before), addQty(deltas, set), {
+          returnDocument: "after",
+          session,
+          updatePipeline: true,
+        }).lean();
+        if (!updated) continue;
+        after = updated;
+        const undoKeys = ["unitPrice", "lastPurchasePrice", "purchaseDate", "vendor"].filter((k) => k in set);
+        uow.onRollback(async () => {
+          const reversed = Object.fromEntries(Object.entries(deltas).map(([k, v]) => [k, -v]));
+          const putBack: Record<string, unknown> = {};
+          const unset: string[] = [];
+          for (const key of undoKeys) {
+            const value = (before as Record<string, unknown>)[key];
+            if (value === undefined || value === null) unset.push(key);
+            else putBack[key] = value;
+          }
+          const stages: Record<string, unknown>[] = addQty(reversed, putBack);
+          if (unset.length) stages.push({ $unset: unset });
+          await InventoryItem.updateOne({ _id: before._id }, stages, { updatePipeline: true });
+        });
+      }
+
+      // The movement, only as the form loaded it (a second save of the same edit finds it changed).
+      const movementFields: Record<string, unknown> = {
+        quantity: input.quantity,
+        availableDelta: input.quantity,
+        unitCost: input.unitPrice,
+        totalCost: total,
+        date: input.date,
+        invoice,
+        note: input.note,
+        ...(vendorChanged ? { vendor: input.vendor } : {}),
+      };
+      // Older opening stock is known by its note: mark it, so a new note doesn't change what it is.
+      if (opening && !movement.openingOnHand) movementFields.openingOnHand = true;
+      const moved = await InventoryMovement.updateOne({ _id: movement._id, updatedAt: movement.updatedAt ?? null }, setOrUnset(movementFields), { session });
+      if (moved.matchedCount === 0) {
+        throw new AppError("This purchase changed since you opened it. Open it again and redo your change.", "conflict");
+      }
+      uow.onRollback(() => InventoryMovement.updateOne({ _id: movement._id }, restoreFields(movement as Record<string, unknown>, Object.keys(movementFields))));
+
+      // The stock on hand this purchase and every later movement recorded moves by the same units.
+      if (d !== 0 && span?.lastId) {
+        const range = { item: movement.item, _id: { $gte: movement._id, $lte: span.lastId } };
+        const shift = (by: number) => [
+          {
+            $set: {
+              "balance.available": { $add: [{ $round: [{ $add: ["$balance.available", by] }, 3] }, 0] },
+              "balance.quantity": { $add: [{ $round: [{ $add: ["$balance.quantity", by] }, 3] }, 0] },
+            },
+          },
+        ];
+        await InventoryMovement.updateMany(range, shift(d), { session, updatePipeline: true });
+        uow.onRollback(() => InventoryMovement.updateMany(range, shift(-d), { updatePipeline: true }));
+      }
+
+      // The expense it booked, in place (same number).
+      if (expense) {
+        const expenseFields: Record<string, unknown> = {
+          vendor: vendorChanged ? input.vendor || "Stock purchase" : expense.vendor,
+          description: purchaseExpenseDescription(after.name),
+          amount,
+          date: input.date,
+          paymentMethod: method,
+          notes: input.note,
+          gst: purchaseExpenseGst(invoice),
+          quantity: input.quantity,
+          unitCost: input.unitPrice,
+        };
+        // A new payment mode is paid from that mode's default account, as on a new purchase.
+        if (method !== expense.paymentMethod && expense.account && !Array.isArray(expense.payments)) expenseFields.account = undefined;
+        const saved = await Expense.updateOne({ _id: expense._id, updatedAt: expense.updatedAt ?? null }, setOrUnset(expenseFields), { session });
+        if (saved.matchedCount === 0) {
+          throw new AppError(`${expense.number} changed while you were saving. Open the purchase again and redo your change.`, "conflict");
+        }
+        uow.onRollback(() => Expense.updateOne({ _id: expense._id }, restoreFields(expense as Record<string, unknown>, Object.keys(expenseFields))));
+      }
+
+      const [movementAfter, expenseAfter] = await Promise.all([
+        InventoryMovement.findById(movement._id, null, { session }).lean(),
+        expense ? Expense.findById(expense._id, null, { session }).lean() : Promise.resolve(null),
+      ]);
+      return { before, after, movementBefore: movement, movementAfter: movementAfter!, expenseBefore: expense, expenseAfter, plan };
+    }
+    throw new AppError("This item is being updated by someone else. Please try again.", "conflict");
+  });
+
+  if (result.plan.ok && result.plan.quantityDelta !== 0) await notifyStockLevel(result.before, result.after);
+  return result;
 }
 
 /* Assign */

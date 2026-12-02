@@ -2,7 +2,10 @@ import "server-only";
 
 import { Types } from "mongoose";
 import { connectDB } from "@/server/db";
-import { InventoryAllocation, InventoryItem, InventoryMovement, Project } from "@/server/models";
+import { Expense, FileModel, InventoryAllocation, InventoryItem, InventoryMovement, Project } from "@/server/models";
+import { purchaseVendorShown } from "@/server/services/inventory-ledger";
+import { toDateInput } from "@/lib/dates";
+import { isOpeningOnHand } from "@/lib/inventory-opening";
 import { getProjectOptions } from "@/server/lookups";
 import { returnableOf, roundQty } from "@/server/services/inventory-ledger";
 import { projectSpend } from "@/server/services/metrics";
@@ -12,7 +15,7 @@ import { getStockStatus } from "@/lib/stock-status";
 import { GST_RATES } from "@/config/company";
 import type { MovementType, ProjectStage } from "@/lib/constants";
 import { variantHint } from "@/features/inventory/items/attributes";
-import type { HeldItem, LastPurchase, LedgerItem, LedgerProject, ProjectImpact, RecentOperation } from "./types";
+import type { HeldItem, LastPurchase, LedgerItem, LedgerProject, ProjectImpact, PurchaseEditRecord, RecentOperation } from "./types";
 
 /**
  * Units wasted on projects, per item. They stay in `item.allocated` (and `quantity`) for good, as
@@ -168,4 +171,85 @@ export async function getProjectImpact(projectId: string): Promise<ProjectImpact
   if (!project) return null;
   const s = spend.get(projectId);
   return { budget: project.budget, spent: s?.spent ?? 0, byStage: s?.byStage ?? {}, salariesHidden: s?.salariesHidden ?? false };
+}
+
+/** A saved purchase for the edit sheet, or null when it is not a purchase (or is gone). */
+export async function getPurchaseEdit(movementId: string): Promise<PurchaseEditRecord | null> {
+  if (!Types.ObjectId.isValid(movementId)) return null;
+  await connectDB();
+  const movement = await InventoryMovement.findById(movementId).lean();
+  if (!movement || movement.type !== "purchase") return null;
+  const [item, expense, span, receipt] = await Promise.all([
+    InventoryItem.findById(movement.item).lean(),
+    movement.expense ? Expense.findById(movement.expense).lean() : Promise.resolve(null),
+    InventoryMovement.aggregate<{ lowest: number | null }>([
+      { $match: { item: movement.item, _id: { $gte: movement._id } } },
+      { $group: { _id: null, lowest: { $min: "$balance.available" } } },
+    ]),
+    movement.receipt ? FileModel.findById(movement.receipt, { name: 1 }).lean() : Promise.resolve(null),
+  ]);
+  if (!item) return null;
+  const opening = isOpeningOnHand(movement);
+  const explicit = Boolean(expense && Array.isArray(expense.payments));
+  const bankMatched = Boolean(expense && !explicit && expense.bankTransaction);
+  const paid = expense && explicit ? round2((expense.payments ?? []).reduce((sum, p) => sum + (p.amount ?? 0), 0)) : 0;
+  const inv = movement.invoice;
+  const num = (v: number | null | undefined) => (typeof v === "number" && v > 0 ? v : null);
+  return {
+    movementId: String(movement._id),
+    updatedAt: movement.updatedAt ? new Date(movement.updatedAt).toISOString() : null,
+    item: {
+      id: String(item._id),
+      name: item.name,
+      sku: item.sku,
+      unit: item.unit ?? "pcs",
+      available: roundQty(item.available ?? 0),
+      unitPrice: item.unitPrice ?? 0,
+      unexpensedQty: typeof item.unexpensedQty === "number" ? item.unexpensedQty : null,
+      unexpensedValue: typeof item.unexpensedValue === "number" ? item.unexpensedValue : null,
+      minStock: item.minStock ?? 0,
+    },
+    quantity: movement.quantity,
+    unitPrice: movement.unitCost ?? 0,
+    vendor: purchaseVendorShown(movement, expense),
+    date: toDateInput(movement.date),
+    paymentMethod: expense?.paymentMethod ?? "bank_transfer",
+    invoice: inv
+      ? {
+          invoiceNumber: inv.number ?? "",
+          invoiceDate: inv.date ? toDateInput(inv.date) : null,
+          gstin: inv.gstin ?? "",
+          taxableAmount: num(inv.taxableAmount),
+          cgst: num(inv.cgst),
+          sgst: num(inv.sgst),
+          igst: num(inv.igst),
+          cess: num(inv.cess),
+          hsnSac: inv.hsnSac ?? "",
+        }
+      : null,
+    note: movement.note ?? "",
+    lowestBalance: typeof span[0]?.lowest === "number" ? span[0].lowest : null,
+    lockedCost: opening || !expense,
+    lockedCostReason: opening
+      ? "Opening stock entered as already on hand: no expense was booked for it, so its quantity and price stay. Use Adjust stock on the item to correct the count."
+      : !expense
+        ? "This purchase was saved with no cost, so it booked no expense and its quantity and price stay. Use Adjust stock on the item to correct the count."
+        : null,
+    expense: expense
+      ? {
+          id: String(expense._id),
+          number: expense.number,
+          amount: expense.amount,
+          paymentLocked: explicit || bankMatched,
+          amountLocked: bankMatched,
+          paid,
+          lockReason: bankMatched
+            ? `${expense.number} is matched to a bank statement line, so its payment mode and amount stay. Unmatch it in Bank statements to change them.`
+            : explicit
+              ? `Payments are recorded against ${expense.number}, so its payment mode stays. Change the payments in Expenses.`
+              : null,
+        }
+      : null,
+    receipt: receipt ? { id: String(receipt._id), name: receipt.name } : null,
+  };
 }

@@ -4,7 +4,9 @@ import { Types } from "mongoose";
 import { defineAction } from "@/server/action";
 import { connectDB } from "@/server/db";
 import { Expense, FileModel } from "@/server/models";
-import { assignToProject, purchaseStock, returnFromProject } from "@/server/services/inventory-ledger";
+import { assignToProject, editPurchase, purchaseStock, returnFromProject } from "@/server/services/inventory-ledger";
+import { auditSafely } from "@/server/audit";
+import { purchaseEdited } from "@/features/finance/audit/records";
 import { can, getCurrentUser } from "@/server/auth/session";
 import { attachFiles, isClaimableFile, removeFile } from "@/features/files/server";
 import { AppError } from "@/server/errors";
@@ -12,10 +14,10 @@ import { fromDateInput } from "@/lib/dates";
 import { round2 } from "@/lib/format";
 import { gstGrandTotal } from "@/lib/gst";
 import { getStockStatus } from "@/lib/stock-status";
-import { assignFormSchema, purchaseFormSchema, returnFormSchema } from "./schemas";
-import { getHeldItems, getProjectImpact } from "./queries";
+import { assignFormSchema, movementIdSchema, purchaseEditSchema, purchaseFormSchema, returnFormSchema } from "./schemas";
+import { getHeldItems, getProjectImpact, getPurchaseEdit } from "./queries";
 import { rememberVendor } from "@/features/inventory/vendors/server";
-import type { AssignResult, HeldItem, ProjectImpact, PurchaseResult, ReturnResult } from "./types";
+import type { AssignResult, HeldItem, ProjectImpact, PurchaseEditRecord, PurchaseEditResult, PurchaseResult, ReturnResult } from "./types";
 
 /** Purchases and assignments create expenses, so Finance refreshes along with Inventory. */
 const REVALIDATE: [string, "layout"][] = [
@@ -79,6 +81,76 @@ export const purchaseStockAction = defineAction(
     };
   },
   { permission: "inventory.purchase:create", revalidate: REVALIDATE },
+);
+
+/** A saved purchase, as the edit sheet loads it. */
+export const getPurchaseForEdit = defineAction(
+  movementIdSchema,
+  async ({ movementId }): Promise<PurchaseEditRecord> => {
+    const record = await getPurchaseEdit(movementId);
+    if (!record) throw new AppError("This purchase was not found. It may have been removed.", "not_found");
+    return record;
+  },
+  { permission: "inventory.purchase:edit", readOnly: true },
+);
+
+/**
+ * Corrects a saved purchase: its movement, its expense and the item's stock together, in place (see
+ * editPurchase). The form confirms the changes before calling this.
+ */
+export const editPurchaseAction = defineAction(
+  purchaseEditSchema,
+  async (input, user): Promise<PurchaseEditResult> => {
+    const g = input.invoice;
+    const taxable = round2(g.taxableAmount ?? 0);
+    const hasInvoice = Boolean(g.invoiceNumber || g.gstin || taxable > 0);
+    const r = await editPurchase(
+      {
+        movementId: input.movementId,
+        expectedUpdatedAt: input.expectedUpdatedAt,
+        quantity: input.quantity,
+        unitPrice: input.unitPrice,
+        vendor: input.vendor,
+        date: fromDateInput(input.date),
+        paymentMethod: input.paymentMethod,
+        invoice: hasInvoice
+          ? {
+              number: g.invoiceNumber,
+              date: g.invoiceDate ? fromDateInput(g.invoiceDate) : undefined,
+              gstin: g.gstin,
+              taxableAmount: taxable,
+              cgst: round2(g.cgst ?? 0),
+              sgst: round2(g.sgst ?? 0),
+              igst: round2(g.igst ?? 0),
+              cess: round2(g.cess ?? 0),
+              hsnSac: g.hsnSac,
+              total: taxable > 0 ? gstGrandTotal({ ...g, taxableAmount: taxable }) : undefined,
+            }
+          : undefined,
+        note: input.note,
+      },
+      user.id,
+    );
+    await rememberVendor(input.vendor, user);
+    if (r.expenseBefore && r.expenseAfter) {
+      const before = r.expenseBefore;
+      const after = r.expenseAfter;
+      await auditSafely(() =>
+        purchaseEdited(before, after, {
+          before: { quantity: r.movementBefore.quantity, unitCost: r.movementBefore.unitCost ?? 0 },
+          after: { quantity: r.movementAfter.quantity, unitCost: r.movementAfter.unitCost ?? 0 },
+        }),
+      );
+    }
+    return {
+      itemName: r.after.name,
+      expenseNumber: r.expenseAfter?.number ?? null,
+      available: r.after.available,
+      unitPrice: r.after.unitPrice,
+      unit: r.after.unit ?? "pcs",
+    };
+  },
+  { permission: "inventory.purchase:edit", revalidate: REVALIDATE, message: "Purchase updated" },
 );
 
 export const assignStockAction = defineAction(

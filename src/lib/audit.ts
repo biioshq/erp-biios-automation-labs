@@ -85,6 +85,8 @@ export const AUDIT_FIELDS: Record<string, { label: string; kind: AuditFieldKind 
   client: { label: "Customer", kind: "text" },
   clientGstin: { label: "Customer GSTIN", kind: "text" },
   description: { label: "Description", kind: "text" },
+  quantity: { label: "Quantity", kind: "text" },
+  unitCost: { label: "Unit price", kind: "money" },
   amount: { label: "Amount", kind: "money" },
   total: { label: "Total", kind: "money" },
   taxableAmount: { label: "Taxable value", kind: "money" },

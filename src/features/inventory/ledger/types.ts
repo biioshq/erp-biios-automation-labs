@@ -127,3 +127,72 @@ export type ReturnResult = {
   credited: number;
   available: number;
 };
+
+/**
+ * A saved purchase as the edit sheet loads it. Dates are yyyy-mm-dd (India), amounts in rupees.
+ * `updatedAt` goes back with the edit, so it applies only to this version of the purchase.
+ */
+export type PurchaseEditRecord = {
+  movementId: string;
+  updatedAt: string | null;
+  item: {
+    id: string;
+    name: string;
+    sku: string;
+    unit: string;
+    /** As it is now: what the quantity and price preview starts from. */
+    available: number;
+    unitPrice: number;
+    unexpensedQty: number | null;
+    unexpensedValue: number | null;
+    minStock: number;
+  };
+  quantity: number;
+  unitPrice: number;
+  vendor: string;
+  date: string;
+  paymentMethod: string;
+  invoice: {
+    invoiceNumber: string;
+    invoiceDate: string | null;
+    gstin: string;
+    taxableAmount: number | null;
+    cgst: number | null;
+    sgst: number | null;
+    igst: number | null;
+    cess: number | null;
+    hsnSac: string;
+  } | null;
+  note: string;
+  /** The least stock on hand this purchase and the movements after it recorded (the quantity can go down by at most this). */
+  lowestBalance: number | null;
+  /** Opening stock already on hand, or a purchase with no expense: quantity and price stay. */
+  lockedCost: boolean;
+  /** Why the quantity and price stay, for the sheet. */
+  lockedCostReason: string | null;
+  /** The expense it booked, or null (opening stock, or a purchase saved with no cost). */
+  expense: {
+    id: string;
+    number: string;
+    amount: number;
+    /** Payments are recorded against it, or it is matched to a bank statement line: the payment mode stays. */
+    paymentLocked: boolean;
+    /** Matched to a bank statement line: the amount stays too. */
+    amountLocked: boolean;
+    /** Already paid (recorded payments); the amount can't go below it. */
+    paid: number;
+    lockReason: string | null;
+  } | null;
+  /** Shown read-only: the receipt kept with the purchase. */
+  receipt: { id: string; name: string } | null;
+};
+
+/** What editPurchaseAction hands back. */
+export type PurchaseEditResult = {
+  itemName: string;
+  expenseNumber: string | null;
+  /** The item after the edit. */
+  available: number;
+  unitPrice: number;
+  unit: string;
+};

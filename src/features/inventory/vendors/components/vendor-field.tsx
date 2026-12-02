@@ -130,10 +130,11 @@ export function VendorField<T extends FieldValues>({
           const clean = parsed.data.name;
           const key = vendorKeyOf(clean);
           // Already on the list, by name or by an old name: pick it, nothing to save.
-          const known = lists.savedByKey.get(key) ?? (options.aliases[key] && lists.savedByKey.get(vendorKeyOf(options.aliases[key])));
+          const alias = Object.hasOwn(options.aliases, key) ? options.aliases[key] : undefined;
+          const known = lists.savedByKey.get(key) ?? (alias ? lists.savedByKey.get(vendorKeyOf(alias)) : undefined);
           if (known) {
             choose(known);
-            toast.info(known === clean ? `${known} is already on your vendor list` : `${clean} is on your vendor list as ${known}`);
+            toast.info(vendorKeyOf(known) === key ? `${known} is already on your vendor list` : `${clean} is on your vendor list as ${known}`);
             return;
           }
           setDraftError(null);
@@ -159,7 +160,7 @@ export function VendorField<T extends FieldValues>({
         const saved = lists.saved.filter((n) => matches(search, n, lists.formerKeys.get(vendorKeyOf(n))));
         const past = lists.past.filter((n) => matches(search, n));
         const searchKey = vendorKeyOf(search);
-        const searchListed = Boolean(searchKey) && (lists.savedByKey.has(searchKey) || lists.pastByKey.has(searchKey) || searchKey in options.aliases);
+        const searchListed = Boolean(searchKey) && (lists.savedByKey.has(searchKey) || lists.pastByKey.has(searchKey) || Object.hasOwn(options.aliases, searchKey));
         const typed = cleanVendorName(search);
 
         const row = (n: string) => (
@@ -263,7 +264,7 @@ export function VendorField<T extends FieldValues>({
                         </p>
                       ) : (
                         <p id={`${name}-new-vendor-note`} className="text-xs text-muted-foreground">
-                          Saved to your vendor list, so you can pick it on future purchases.
+                          Saved to your vendor list, so you can pick it on future purchases and items.
                         </p>
                       )}
                     </div>
@@ -299,7 +300,7 @@ export function VendorField<T extends FieldValues>({
                       ) : null}
                       {canAdd ? (
                         <>
-                          {saved.length || past.length ? <CommandSeparator /> : null}
+                          {saved.length || past.length ? <CommandSeparator alwaysRender /> : null}
                           <CommandGroup>
                             <CommandItem value="__add-new-vendor__" className="min-h-11 font-medium md:min-h-0" onSelect={startAdding}>
                               <Plus className="size-4" />

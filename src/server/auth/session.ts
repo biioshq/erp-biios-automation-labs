@@ -3,7 +3,7 @@ import "server-only";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { auth } from "./auth";
+import { auth, authDbReady } from "./auth";
 import { sessionUserFromToken, type SessionUser } from "./permissions";
 import { AppError } from "@/server/errors";
 import { hasPermission } from "@/lib/permissions";
@@ -17,6 +17,7 @@ export type { SessionUser };
  * permission change or a sign-out applies at once.
  */
 export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
+  await authDbReady();
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session) return null;
   return sessionUserFromToken(session.session.token);

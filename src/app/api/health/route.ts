@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import mongoose from "mongoose";
 import { connectDB } from "@/server/db";
 import { checkStorage, storageDriverName, type StorageCheck } from "@/server/storage";
+import { pingAuthDb } from "@/server/auth/auth";
 import { getCurrentUser } from "@/server/auth/session";
 import { googleStatus } from "@/server/auth/google";
 import { checkReader, type ReaderCheck } from "@/server/ocr/check";
@@ -26,6 +27,15 @@ export async function GET(request: NextRequest) {
   } catch {
     db = "down";
   }
+  // Sign-in and sessions use their own connection (src/server/auth/auth.ts); it can fail on its own.
+  let authDb: "up" | "down" = "down";
+  try {
+    await pingAuthDb();
+    authDb = "up";
+  } catch {
+    authDb = "down";
+  }
+  const up = db === "up" && authDb === "up";
   const checks = new Set((request.nextUrl.searchParams.get("check") ?? "").split(",").map((c) => c.trim()));
   let storageCheck: StorageCheck | string | undefined;
   let ocrCheck: ReaderCheck | string | undefined;
@@ -39,8 +49,9 @@ export async function GET(request: NextRequest) {
   const google = googleStatus();
   return NextResponse.json(
     {
-      status: db === "up" ? "ok" : "degraded",
+      status: up ? "ok" : "degraded",
       db,
+      authDb,
       storage: storageDriverName(),
       googleSignIn: google.enabled ? "on" : `off: ${google.problems.join(" ")}`,
       ...(storageCheck ? { storageCheck } : {}),
@@ -48,6 +59,6 @@ export async function GET(request: NextRequest) {
       uptime: Math.round(process.uptime()),
       latencyMs: Math.round(performance.now() - started),
     },
-    { status: db === "up" ? 200 : 503, headers: { "Cache-Control": "no-store" } },
+    { status: up ? 200 : 503, headers: { "Cache-Control": "no-store" } },
   );
 }

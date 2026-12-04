@@ -10,10 +10,52 @@ import { googleStatus, isAllowedCompanyEmail } from "./google";
 import { roleMayChangeOwnPassword } from "./roles";
 import { DB_NAME } from "@/server/db-name";
 
-const globalForAuth = globalThis as unknown as { __authMongo?: MongoClient };
-const client = (globalForAuth.__authMongo ??= new MongoClient(process.env.MONGODB_URI ?? "mongodb://127.0.0.1:27017"));
+const globalForAuth = globalThis as unknown as { __authMongo?: MongoClient; __authMongoClosed?: boolean };
+
+function createAuthClient() {
+  const created = new MongoClient(process.env.MONGODB_URI ?? "mongodb://127.0.0.1:27017", {
+    // As in db.ts: while the database is unreachable a request gives up after 8 s, not the driver's 30 s.
+    serverSelectionTimeoutMS: 8000,
+  });
+  // The driver reports each connection attempt it opens and each one it closes; authDbReady() reads this.
+  created.on("topologyOpening", () => {
+    globalForAuth.__authMongoClosed = false;
+  });
+  created.on("topologyClosed", () => {
+    globalForAuth.__authMongoClosed = true;
+  });
+  return created;
+}
+
+const client = (globalForAuth.__authMongo ??= createAuthClient());
 // Users and sessions live in the same database as everything else.
 const db = client.db(DB_NAME);
+
+/**
+ * Reopens the sign-in database connection when the driver has given up on it. Call it before a
+ * request uses Better Auth (getCurrentUser, the /api/auth route, isFirstRun).
+ *
+ * The client connects on its first query. When that first connection fails (an Atlas election, a
+ * network timeout), the MongoDB driver closes the attempt but keeps it, and every later query on this
+ * server instance fails with "Topology is closed" until the instance restarts. client.connect() then
+ * opens a fresh connection; concurrent callers share one attempt. A healthy or not-yet-used client
+ * is left alone (no database call). Never throws: when the database is still unreachable the
+ * request's own query fails as it would have, and the next request tries again.
+ */
+export async function authDbReady(): Promise<void> {
+  if (!globalForAuth.__authMongoClosed) return;
+  try {
+    await client.connect();
+  } catch (error) {
+    console.error("[auth] Could not reconnect to MongoDB; the next request tries again.", error);
+  }
+}
+
+/** Pings the sign-in database (reconnecting first when needed), for the health check. */
+export async function pingAuthDb(): Promise<void> {
+  await authDbReady();
+  await db.command({ ping: 1 });
+}
 
 /**
  * Lets an admin create team members while public sign-up is closed:
@@ -209,5 +251,6 @@ export type AuthSession = typeof auth.$Infer.Session;
 
 /** True until the first account exists, so the sign-up page can offer admin setup. */
 export async function isFirstRun() {
+  await authDbReady();
   return (await db.collection("user").estimatedDocumentCount()) === 0;
 }

@@ -36,13 +36,21 @@ export async function connectDB(): Promise<typeof mongoose> {
   return cached.conn;
 }
 
-/** True when the server is a replica set or sharded cluster (Atlas), so multi-document transactions work. */
+/**
+ * True when the server is a replica set or sharded cluster (Atlas), so multi-document transactions work.
+ * The answer is kept for the life of the server process. A check that fails (the database unreachable
+ * for a moment) is not kept: it is asked again next time, rather than running every later write on this
+ * server without a transaction.
+ */
 async function supportsTransactions(): Promise<boolean> {
   globalForMongoose.__mongoTransactions ??= (async () => {
     const conn = await connectDB();
     const hello = await conn.connection.db!.admin().command({ hello: 1 });
     return Boolean(hello.setName) || hello.msg === "isdbgrid";
-  })().catch(() => false);
+  })().catch((error) => {
+    globalForMongoose.__mongoTransactions = undefined;
+    throw error;
+  });
   return globalForMongoose.__mongoTransactions;
 }
 

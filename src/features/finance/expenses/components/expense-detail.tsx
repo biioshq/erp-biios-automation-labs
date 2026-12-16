@@ -23,6 +23,7 @@ import { BankLineLink } from "@/features/finance/bank-statements/components/bank
 import { useCan } from "@/components/current-user";
 import { AuditHistory } from "@/features/finance/audit/components/audit-history";
 import { PurchaseEditSheet } from "@/features/inventory/ledger/components/purchase-edit-sheet";
+import { PURCHASE_EDIT_PERMISSION, PURCHASE_EDIT_PERMISSION_HINT } from "@/features/inventory/ledger/components/purchase-edit-button";
 
 function Row({ icon: Icon, label, children }: { icon: typeof Tag; label: string; children: React.ReactNode }) {
   return (
@@ -85,7 +86,7 @@ export function ExpenseDetailView({
   onChanged?: () => void;
 }) {
   const canEdit = useCan("finance.expenses:edit");
-  const canEditPurchase = useCan("inventory.purchase:edit");
+  const canEditPurchase = useCan(PURCHASE_EDIT_PERMISSION);
   const [editingPurchase, setEditingPurchase] = useState(false);
   const generated = isGeneratedExpense(expense.source);
   // A stock purchase changes through its purchase, so stock and the expense change together.
@@ -278,7 +279,9 @@ export function ExpenseDetailView({
               <p>
                 {purchaseMovement
                   ? "Change it with Edit purchase, so the stock and this expense stay together. Payments can still be recorded here."
-                  : generatedNote(expense.source)}
+                  : expense.source === "inventory_purchase" && expense.movementId && canEdit
+                    ? `Created by a stock purchase. ${PURCHASE_EDIT_PERMISSION_HINT} Payments can still be recorded here.`
+                    : generatedNote(expense.source)}
               </p>
               {link ? (
                 <Link href={link.href} className="font-medium text-brand-ink hover:underline">

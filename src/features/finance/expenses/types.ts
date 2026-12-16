@@ -29,8 +29,11 @@ export type ExpenseRow = {
    * name (purchaseExpenseDescription), whatever older records stored. Otherwise the stored text.
    */
   description: string | null;
-  /** A stock purchase: how much was bought, in the item's unit (null when unknown). Null for other expenses. */
-  purchase?: { quantity: number | null; unit: string | null } | null;
+  /**
+   * A stock purchase: how much was bought, in the item's unit (null when unknown), and its purchase
+   * movement, which Edit purchase corrects (null when not linked). Null for other expenses.
+   */
+  purchase?: { quantity: number | null; unit: string | null; movementId?: string | null } | null;
   /** The stored value: a built-in (EXPENSE_CATEGORIES) or a custom category. */
   category: string;
   /** Its current name (renames show straight away), resolved on the server. */

@@ -97,7 +97,10 @@ function toRow(e: ExpenseDoc & { project?: unknown }, categories: CategoryLookup
     number: e.number,
     vendor: e.vendor,
     description: bought ? purchaseExpenseDescription(bought.name) : (e.description ?? null),
-    purchase: e.source === "inventory_purchase" ? { quantity: e.quantity ?? null, unit: bought?.unit ?? null } : null,
+    purchase:
+      e.source === "inventory_purchase"
+        ? { quantity: e.quantity ?? null, unit: bought?.unit ?? null, movementId: e.movement ? String(e.movement) : null }
+        : null,
     category: e.category,
     categoryLabel: categories.label(e.category),
     amount: e.amount,

@@ -11,6 +11,10 @@ import { PurchaseEditSheet } from "./purchase-edit-sheet";
 /** Who may correct a saved purchase (the edit actions check the same permission). */
 export const PURCHASE_EDIT_PERMISSION = "inventory.purchase:edit";
 
+/** Shown where a purchase could be edited but the person's role lacks PURCHASE_EDIT_PERMISSION. */
+export const PURCHASE_EDIT_PERMISSION_HINT =
+  "Editing a purchase needs “Purchase stock: Edit” in your role. An admin can tick it in Settings > Roles and permissions.";
+
 const EditHostContext = createContext<((movementId: string) => void) | null>(null);
 
 /**

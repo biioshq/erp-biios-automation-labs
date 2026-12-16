@@ -36,6 +36,8 @@ import { ExpenseForm } from "./expense-form";
 import { ExpenseDetailSkeleton, ExpenseDetailView } from "./expense-detail";
 import { BankMarker, ExpenseMobileCard, ExpenseSourceBadge, PaymentStateCell, expenseTitle, isGeneratedExpense, purchaseDetails } from "./expense-badges";
 import { FilterChips } from "./filter-chips";
+import { PurchaseEditSheet } from "@/features/inventory/ledger/components/purchase-edit-sheet";
+import { PURCHASE_EDIT_PERMISSION, PURCHASE_EDIT_PERMISSION_HINT } from "@/features/inventory/ledger/components/purchase-edit-button";
 import { EXPENSE_BANK_FILTER_OPTIONS } from "../schemas";
 
 type Panel = { kind: "new" } | { kind: "view"; id: string } | { kind: "edit"; id: string } | null;
@@ -74,6 +76,9 @@ export function ExpensesView({
 }) {
   const canDelete = useCan("finance.expenses:delete");
   const canEdit = useCan("finance.expenses:edit");
+  const canEditPurchase = useCan(PURCHASE_EDIT_PERMISSION);
+  // Edit purchase from a row's menu. The sheet stays mounted after closing so it can animate out.
+  const [purchaseEdit, setPurchaseEdit] = useState<{ movementId: string; open: boolean } | null>(null);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -378,12 +383,31 @@ export function ExpensesView({
                   <MoreHorizontal />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuContent
+                align="end"
+                // Wider when it explains why Edit purchase is unavailable.
+                className={row.original.source === "inventory_purchase" && !canEditPurchase && canEdit ? "w-64" : "w-44"}
+              >
                 <DropdownMenuLabel className="font-mono text-xs">{row.original.number}</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setPanel({ kind: "view", id: row.original.id })}>
                   <Eye /> View
                 </DropdownMenuItem>
+                {row.original.source === "inventory_purchase" && row.original.purchase?.movementId ? (
+                  // A stock purchase changes through its purchase, so stock and the expense change together.
+                  canEditPurchase ? (
+                    <DropdownMenuItem onSelect={() => setPurchaseEdit({ movementId: row.original.purchase!.movementId!, open: true })}>
+                      <Pencil /> Edit purchase
+                    </DropdownMenuItem>
+                  ) : canEdit ? (
+                    <DropdownMenuItem disabled className="flex-col items-start gap-1">
+                      <span className="flex items-center gap-2">
+                        <Pencil /> Edit purchase
+                      </span>
+                      <span className="text-xs leading-snug">{PURCHASE_EDIT_PERMISSION_HINT}</span>
+                    </DropdownMenuItem>
+                  ) : null
+                ) : null}
                 {!isGeneratedExpense(row.original.source) ? (
                   <>
                     {canEdit ? (
@@ -408,7 +432,7 @@ export function ExpensesView({
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [searchParams, canDelete, canEdit],
+    [searchParams, canDelete, canEdit, canEditPurchase],
   );
 
   const filters: FilterDef[] = useMemo(
@@ -547,6 +571,15 @@ export function ExpensesView({
           />
         ) : null}
       </FormSheet>
+
+      {purchaseEdit ? (
+        // Saving refreshes the list through the action's revalidation.
+        <PurchaseEditSheet
+          movementId={purchaseEdit.movementId}
+          open={purchaseEdit.open}
+          onOpenChange={(open) => setPurchaseEdit((current) => (current ? { ...current, open } : current))}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={deleting !== null}

@@ -3,7 +3,7 @@
 import { Types, type QueryFilter } from "mongoose";
 import { defineAction } from "@/server/action";
 import { AppError, isDuplicateKeyError, notFound } from "@/server/errors";
-import { Employee, Expense, ProjectMember, RecurringExpense, User, type EmployeeDoc, type RecurringExpenseDoc } from "@/server/models";
+import { Attendance, Employee, Expense, PayrollAdjustment, PayrollRun, ProjectMember, RecurringExpense, User, type EmployeeDoc, type RecurringExpenseDoc } from "@/server/models";
 import { can, getCurrentUser } from "@/server/auth/session";
 import { nextNumber } from "@/server/services/numbering";
 import { fromDateInput, startOfDayIST, toDateInput } from "@/lib/dates";
@@ -221,6 +221,26 @@ async function syncMemberships(employeeId: Types.ObjectId, oldExit: Date | null 
   }
 }
 
+/**
+ * The salary by month after a change: the old amount stays for the months before `from`. Nothing is
+ * recorded while there was no salary before, so a first salary applies to every month. With the same
+ * amount and a month, the last change moves to that month.
+ */
+function salaryHistoryAfter(existing: Pick<EmployeeDoc, "monthlySalary" | "salaryHistory">, amount: number, chosen: string | undefined, thisMonth: string): { from: string; amount: number }[] | null {
+  const old = existing.monthlySalary ?? 0;
+  const saved = (existing.salaryHistory ?? []).map((h) => ({ from: h.from, amount: h.amount }));
+  let before = saved;
+  if (amount === old) {
+    if (!chosen || saved.length < 2 || saved.at(-1)!.from === chosen) return null;
+    before = saved.slice(0, -1);
+  } else if (!saved.length) {
+    if (old <= 0) return null;
+    before = [{ from: "0000-01", amount: old }];
+  }
+  const from = chosen ?? thisMonth;
+  return [...before.filter((h) => h.from < from), { from, amount }];
+}
+
 export const createEmployee = defineAction(
   employeeFormSchema,
   async (input, user) => {
@@ -263,6 +283,11 @@ export const updateEmployee = defineAction(
     const fields = baseFields(input);
     const monthlySalary = seesPay ? round2(input.monthlySalary ?? 0) : (existing.monthlySalary ?? 0);
 
+    const thisMonth = toDateInput(new Date()).slice(0, 7);
+    // The salary schedule in Recurring changes at once, so a raise cannot be entered ahead here.
+    if (input.salaryFrom && input.salaryFrom > thisMonth) throw new AppError("A new salary can start this month or earlier.", "invalid", { salaryFrom: ["Pick this month or an earlier one"] });
+    const salaryHistory = salaryHistoryAfter(existing, monthlySalary, seesPay ? input.salaryFrom : undefined, thisMonth);
+
     const scheduleId = await syncSalarySchedule(existing, {
       name: input.name,
       status: input.status,
@@ -281,7 +306,7 @@ export const updateEmployee = defineAction(
     await Employee.updateOne(
       { _id: existing._id },
       {
-        $set: { ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)), monthlySalary, ...(scheduleId ? { salaryRecurring: scheduleId } : {}) },
+        $set: { ...Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined)), monthlySalary, ...(salaryHistory ? { salaryHistory } : {}), ...(scheduleId ? { salaryRecurring: scheduleId } : {}) },
         ...(Object.keys(unset).length ? { $unset: unset } : {}),
       },
     );
@@ -291,15 +316,21 @@ export const updateEmployee = defineAction(
   { revalidate: REVALIDATE, message: "Employee updated", permission: "finance.employees:edit" },
 );
 
-/** Only people with no pay history and no project history can be deleted; everyone else is marked as exited. */
+/** Only people with no pay, attendance or project history can be deleted; everyone else is marked as exited. */
 export const deleteEmployee = defineAction(
   employeeIdSchema,
   async ({ id }) => {
     const existing = await Employee.findById(id).lean();
     if (!existing) throw notFound("The employee");
-    const [expenses, memberships] = await Promise.all([Expense.exists({ employee: id }), ProjectMember.exists({ employee: id })]);
-    if (expenses || memberships) {
-      throw new AppError("This person has salary or project history. Mark them as exited instead of deleting.", "conflict");
+    const history = await Promise.all([
+      Expense.exists({ employee: id }),
+      ProjectMember.exists({ employee: id }),
+      Attendance.exists({ employee: id }),
+      PayrollAdjustment.exists({ employee: id }),
+      PayrollRun.exists({ "lines.employeeId": id }),
+    ]);
+    if (history.some(Boolean)) {
+      throw new AppError("This person has salary, attendance or project history. Mark them as exited instead of deleting.", "conflict");
     }
     // Their salary schedules go too, so nothing keeps paying someone who no longer exists. One that posted before
     // (its expense was deleted since) keeps its history, so it is ended instead.

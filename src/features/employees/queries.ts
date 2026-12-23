@@ -170,6 +170,7 @@ export async function getEmployee(id: string): Promise<EmployeeDetail | null> {
     userId: e.user ? String(e.user) : null,
     salaryRecurringId: schedule ? String(schedule._id) : null,
     paysSalary: schedule?.status === "active",
+    salaryFrom: seesSalaries && (e.salaryHistory?.length ?? 0) > 1 ? (e.salaryHistory!.at(-1)?.from ?? null) : null,
     updatedAt: iso(e.updatedAt as Date)!,
   };
 }

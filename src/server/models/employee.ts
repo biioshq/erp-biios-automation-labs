@@ -21,6 +21,11 @@ const employeeSchema = new Schema(
     exitDate: { type: Date },
     /** Monthly cost to company, in rupees. Visible to admins only. */
     monthlySalary: { type: Number, min: 0, default: 0 },
+    /**
+     * The monthly salary by the month it applies from ("YYYY-MM"), oldest first, so a raise does not
+     * change earlier months. Empty until the salary is first changed; monthlySalary then applies to all.
+     */
+    salaryHistory: { type: [{ _id: false, from: { type: String, required: true }, amount: { type: Number, required: true, min: 0 } }], default: undefined },
     /** The recurring expense that pays this salary, when set up. */
     salaryRecurring: { type: Schema.Types.ObjectId, ref: "RecurringExpense" },
     user: { type: Schema.Types.ObjectId, ref: "User" },

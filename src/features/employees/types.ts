@@ -29,6 +29,8 @@ export type EmployeeDetail = EmployeeRow & {
   salaryRecurringId: string | null;
   /** The salary schedule exists and is active. */
   paysSalary: boolean;
+  /** The month ("YYYY-MM") the last salary change applies from; null when it never changed, or without the salaries permission. */
+  salaryFrom: string | null;
   updatedAt: string;
 };
 

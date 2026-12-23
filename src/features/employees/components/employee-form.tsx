@@ -39,6 +39,15 @@ function defaultsFrom(employee?: EmployeeDetail | null): EmployeeFormInput {
   };
 }
 
+/** This month and the 11 before it, newest first. */
+function salaryMonths(): { value: string; label: string }[] {
+  const [y, m] = toDateInput(new Date()).split("-").map(Number);
+  return Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(Date.UTC(y, m - 1 - i, 1));
+    return { value: d.toISOString().slice(0, 7), label: d.toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }) };
+  });
+}
+
 /** Create or edit an employee. Salary controls render only with the salaries data permission; the server ignores them otherwise. */
 export function EmployeeForm({
   employee,
@@ -64,6 +73,11 @@ export function EmployeeForm({
   const { setValue, getValues } = form;
   const status = useWatch({ control, name: "status" });
   const exited = status === "exited";
+  const newSalary = useWatch({ control, name: "monthlySalary" });
+  const oldSalary = employee?.monthlySalary ?? 0;
+  const lastChange = employee?.salaryFrom ?? null;
+  const salaryChanges = isEdit && (oldSalary > 0 || lastChange !== null) && (Number(newSalary) || 0) !== oldSalary;
+  const months = salaryMonths();
 
   // Leaving: suggest today as the exit date, and stop paying salary.
   useEffect(() => {
@@ -131,6 +145,16 @@ export function EmployeeForm({
             <FormSection title="Salary" icon={<Wallet />} description="Only people who may see individual salaries can see and change this.">
               <div className="grid gap-4">
                 <NumberField control={control} name="monthlySalary" label="Monthly salary" currency placeholder="0" description="Cost to company per month." />
+                {salaryChanges || lastChange ? (
+                  <SelectField
+                    control={control}
+                    name="salaryFrom"
+                    label={salaryChanges ? "New salary applies from" : "This salary applies from"}
+                    options={months}
+                    placeholder={salaryChanges ? "This month" : (months.find((m) => m.value === lastChange)?.label ?? lastChange ?? "")}
+                    description="Salary from attendance uses the old amount for the months before. Finalised months do not change."
+                  />
+                ) : null}
                 <Controller
                   control={control}
                   name="paySalary"

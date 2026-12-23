@@ -34,6 +34,8 @@ export const employeeFormSchema = z
     exitDate: optionalDateInput,
     /** Admins only. Ignored for members. */
     monthlySalary: money.optional(),
+    /** The first month ("YYYY-MM") a changed salary applies to; this month when empty. */
+    salaryFrom: z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/, "Pick a month").optional(),
     /** Admins only. Keeps the salary schedule (recurring expense) in step with the salary. */
     paySalary: z.boolean().optional(),
     userId: optionalObjectId,

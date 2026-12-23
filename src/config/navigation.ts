@@ -450,7 +450,6 @@ export const MODULES: NavModule[] = [
           { title: "Monthly register", tab: "Monthly", href: "/hr/attendance/register", permission: "hr.attendance:view", icon: CalendarDays, keywords: ["muster roll", "attendance register", "month"] },
           { title: "Leaves", href: "/hr/attendance/leaves", permission: "hr.leaves:view", icon: CalendarX, keywords: ["leave", "casual leave", "sick leave", "leave balance", "time off"] },
           { title: "Salary from attendance", tab: "Salary", href: "/hr/attendance/salary", permission: "hr.salary:view", icon: IndianRupee, keywords: ["payroll", "salary", "loss of pay", "lop", "overtime", "payable days"] },
-          { title: "Attendance rules", tab: "Rules", href: "/hr/attendance/rules", permission: "hr.settings:view", icon: Settings2, keywords: ["office hours", "holidays", "weekly off", "leave types", "late", "overtime"] },
         ],
       },
       {
@@ -476,6 +475,7 @@ export const SETTINGS_PAGES: NavItem[] = [
   { title: "Team members", href: "/settings/team", permission: "settings.team:view", icon: Users, keywords: ["people", "staff", "password", "role", "invite"] },
   { title: "Roles and permissions", href: "/settings/roles", permission: "settings.roles:view", icon: ShieldCheck, keywords: ["access", "who can see", "rights", "admin", "member"] },
   { title: "Business details", href: "/settings/company", permission: "settings.company:view", icon: Building2, keywords: ["company", "gstin", "pan", "address", "bank details", "upi", "invoice terms", "logo", "signatory"] },
+  { title: "Attendance rules", href: "/settings/attendance", permission: "hr.settings:view", icon: Settings2, keywords: ["hr", "attendance", "office hours", "holidays", "weekly off", "leave types", "late", "overtime", "salary rules"] },
 ];
 
 /** Quick actions for the command palette. `?new=1` opens the page's create drawer. */

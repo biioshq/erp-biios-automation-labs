@@ -16,7 +16,7 @@ import { monthLabel } from "./types";
  * expenses are still posted by each person's salary schedule in Recurring expenses.
  */
 
-const REVALIDATE: [string, "layout"][] = [["/hr", "layout"]];
+const REVALIDATE: [string, "layout"][] = [["/hr", "layout"], ["/settings/attendance", "layout"]];
 
 function assertSeesSalaries(user: SessionUser) {
   if (!can(user, "data.salaries")) {

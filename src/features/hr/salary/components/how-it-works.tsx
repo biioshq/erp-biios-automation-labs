@@ -19,7 +19,7 @@ export function HowItWorks({
   rules: HrRules;
   month: string;
   finalised: boolean;
-  /** Link to the Rules tab, for people who may open it. */
+  /** Link to the attendance rules in Settings, for people who may open it. */
   rulesHref: string | null;
   withSalary: boolean;
 }) {

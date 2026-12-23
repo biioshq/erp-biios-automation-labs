@@ -61,7 +61,7 @@ export async function planLeave(input: LeavePlanInput): Promise<LeavePlan> {
 
   const type = leaveTypeOf(rules, input.leaveType);
   if (!type) {
-    throw new AppError("That leave type is not in the attendance rules. Pick another one, or add it on the Rules tab.", "invalid", {
+    throw new AppError("That leave type is not in the attendance rules. Pick another one, or add it under Settings, Attendance rules.", "invalid", {
       leaveType: ["Not in the attendance rules"],
     });
   }

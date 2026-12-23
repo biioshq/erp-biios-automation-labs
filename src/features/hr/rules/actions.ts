@@ -10,7 +10,7 @@ import { holidayIdSchema, holidaySchema, hrRulesSchema } from "../schemas";
 import { assertMonthsOpen, ensureHrIndexes, monthOf } from "../server";
 import { leaveCodeUsage } from "./queries";
 
-const REVALIDATE: [string, "layout"][] = [["/hr", "layout"]];
+const REVALIDATE: [string, "layout"][] = [["/hr", "layout"], ["/settings/attendance", "layout"]];
 
 const dayCount = (n: number) => `${formatNumber(n)} ${n === 1 ? "day" : "days"}`;
 

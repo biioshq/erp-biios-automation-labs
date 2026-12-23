@@ -41,7 +41,7 @@ export function LeaveBalancesTable({ balances, filtered = false }: { balances: L
   }
   if (!types.length) {
     return (
-      <EmptyState compact icon={Users} title="No leave types" description="Add leave types on the Rules tab to track balances." className="m-4 sm:m-5" />
+      <EmptyState compact icon={Users} title="No leave types" description="Add leave types under Settings, Attendance rules, to track balances." className="m-4 sm:m-5" />
     );
   }
 

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlarmClock, CalendarClock, CalendarHeart, CalendarX, Eye, Lock, UserCheck, UserX, Users, UsersRound } from "lucide-react";
+import { AlarmClock, CalendarClock, CalendarCog, CalendarHeart, CalendarX, Eye, Lock, UserCheck, UserX, Users, UsersRound } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Page, PageHeader } from "@/components/shared/page";
@@ -79,6 +79,13 @@ export default async function DailyAttendancePage({ searchParams }: Props) {
         description="Mark who came in, their in and out times, and who was absent or on leave. Salaries are worked out from these marks."
         actions={
           <>
+            {can(user, "hr.settings:view") ? (
+              <Button asChild variant="outline" className="w-full sm:w-auto">
+                <Link href="/settings/attendance">
+                  <CalendarCog /> Rules
+                </Link>
+              </Button>
+            ) : null}
             {canViewEmployees ? (
               <Button asChild variant="outline" className="w-full sm:w-auto">
                 <Link href="/finance/employees">

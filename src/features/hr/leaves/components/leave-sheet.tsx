@@ -194,7 +194,7 @@ function LeaveForm({
   if (!leaveTypes.length) {
     return (
       <FormSheetBody>
-        <p className="text-sm text-muted-foreground">There are no leave types in the attendance rules yet. Add them on the Rules tab, then record leave here.</p>
+        <p className="text-sm text-muted-foreground">There are no leave types in the attendance rules yet. Add them under Settings, Attendance rules, then record leave here.</p>
       </FormSheetBody>
     );
   }

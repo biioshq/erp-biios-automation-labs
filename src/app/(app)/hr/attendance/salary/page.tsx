@@ -162,7 +162,7 @@ export default async function SalaryFromAttendancePage({ searchParams }: { searc
         rules={data.rules}
         month={month}
         finalised={data.finalised}
-        rulesHref={can(user, "hr.settings:view") ? "/hr/attendance/rules" : null}
+        rulesHref={can(user, "hr.settings:view") ? "/settings/attendance" : null}
         withSalary={withSalary}
       />
     </Page>

@@ -125,8 +125,11 @@ export const markDay = defineAction(
     const ops = entries.map((e) => {
       // Nobody has come in yet on a day still to come, so it has no times.
       const timed = TIMED_STATUSES.includes(e.status) && !future;
-      // Half a day worked on a day off: the rest is the day off, so it carries no leave.
-      const leaveType = e.status === "leave" || (e.status === "half_day" && (kind === "working" || future)) ? (leaveTypeOf(rules, e.leaveType)?.code ?? null) : null;
+      const before = saved.get(e.employeeId);
+      // Half a day worked on a day off: the rest is the day off, so it takes no new leave. Leave already
+      // stored on it stays (it uses no allowance there), so changing a note or a time does not erase it.
+      const keepsLeave = before?.status === "half_day" && Boolean(before.leaveType) && before.leaveType === e.leaveType;
+      const leaveType = e.status === "leave" || (e.status === "half_day" && (kind === "working" || future || keepsLeave)) ? (leaveTypeOf(rules, e.leaveType)?.code ?? null) : null;
       const set: Record<string, unknown> = { status: e.status, updatedBy: userId };
       const unset: Record<string, ""> = {};
       if (leaveType) set.leaveType = leaveType;
@@ -139,7 +142,6 @@ export const markDay = defineAction(
       else unset.notes = "";
       // A mark written by a leave record stays part of it only while it is the same leave (same
       // status and leave type); otherwise the leave list would show a day that no longer matches.
-      const before = saved.get(e.employeeId);
       const sameLeave = Boolean(leaveType && before?.leaveBatch && before.status === e.status && (before.leaveType ?? null) === leaveType);
       if (!sameLeave) unset.leaveBatch = "";
       return {

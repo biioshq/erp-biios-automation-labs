@@ -229,6 +229,8 @@ async function syncMemberships(employeeId: Types.ObjectId, oldExit: Date | null 
 function salaryHistoryAfter(existing: Pick<EmployeeDoc, "monthlySalary" | "salaryHistory">, amount: number, chosen: string | undefined, thisMonth: string): { from: string; amount: number }[] | null {
   const old = existing.monthlySalary ?? 0;
   const saved = (existing.salaryHistory ?? []).map((h) => ({ from: h.from, amount: h.amount }));
+  // From the last change on, monthlySalary is what counted (salaryIn in src/features/hr/server.ts).
+  if (saved.length) saved.at(-1)!.amount = old;
   let before = saved;
   if (amount === old) {
     if (!chosen || saved.length < 2 || saved.at(-1)!.from === chosen) return null;

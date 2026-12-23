@@ -99,11 +99,15 @@ export function monthsBetween(from: string, to: string): string[] {
   return out;
 }
 
-/** The monthly salary in force in `month`: the last change that applies from it or earlier. */
+/**
+ * The monthly salary in force in `month`. From the last recorded change on it is `monthlySalary` itself,
+ * the amount the Employees page shows, so the two cannot differ; earlier months use the history.
+ */
 export function salaryIn(month: string, employee: { monthlySalary?: number | null; salaryHistory?: { from: string; amount: number }[] | null }): number {
   const history = employee.salaryHistory ?? [];
-  const row = history.filter((h) => h.from <= month).at(-1) ?? history[0];
-  return Number(row?.amount ?? employee.monthlySalary ?? 0);
+  const last = history.at(-1);
+  if (!last || month >= last.from) return Number(employee.monthlySalary ?? 0);
+  return Number((history.filter((h) => h.from <= month).at(-1) ?? history[0]).amount);
 }
 
 /** Holidays from `from` to `to` ("YYYY-MM-DD", both included), oldest first. */

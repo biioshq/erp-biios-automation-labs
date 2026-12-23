@@ -47,7 +47,10 @@ export function LeaveRuns({
       toast.error(result.error);
       return false;
     }
-    toast.success(`${run.employeeName}: ${daysLabel(run.days).toLowerCase()} of ${run.typeName.toLowerCase()} deleted`);
+    const kept = result.data.keptHalfDays;
+    toast.success(`${run.employeeName}: ${daysLabel(run.days).toLowerCase()} of ${run.typeName.toLowerCase()} deleted`, {
+      description: kept ? `${kept === 1 ? "The half day worked stays" : `${kept} half days worked stay`} marked, without leave.` : undefined,
+    });
     emitDataChanged();
     return true;
   }

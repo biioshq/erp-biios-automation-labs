@@ -19,7 +19,7 @@ import { emitDataChanged } from "@/lib/events";
 import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ATTENDANCE_STATUSES, TIMED_STATUSES, type AttendanceStatus, type HrRules } from "../../constants";
-import { formatMinutes, isLate, leaveTypeOf, suggestStatus, toMinutes, workedMinutes } from "../../salary/calc";
+import { countedMinutes, formatMinutes, isEarly, isLate, isShort, leaveTypeOf, suggestStatus, toMinutes } from "../../salary/calc";
 import { setUnsavedChanges } from "../../components/unsaved-changes";
 import { AttendanceBadge } from "../../components/attendance-badge";
 import { clearDay, markDay } from "../actions";
@@ -33,9 +33,11 @@ type Draft = {
   inTime: string | null;
   outTime: string | null;
   notes: string;
+  /** When the saved mark was last changed, as it was when this row was first edited (null: not marked). */
+  seen: string | null;
 };
 
-const EMPTY: Draft = { status: null, leaveType: null, inTime: null, outTime: null, notes: "" };
+const EMPTY: Draft = { status: null, leaveType: null, inTime: null, outTime: null, notes: "", seen: null };
 const NO_LEAVE = "__none";
 const ALL_DEPARTMENTS = "__all";
 
@@ -44,7 +46,7 @@ const takesLeave = (s: AttendanceStatus | null) => s === "leave" || s === "half_
 
 function fromMark(m: DailyMark | null): Draft {
   if (!m) return EMPTY;
-  return { status: m.status, leaveType: m.leaveType, inTime: m.inTime, outTime: m.outTime, notes: m.notes ?? "" };
+  return { status: m.status, leaveType: m.leaveType, inTime: m.inTime, outTime: m.outTime, notes: m.notes ?? "", seen: m.updatedAt };
 }
 
 /** What would be saved for a draft, so two drafts that save the same compare equal. */
@@ -85,7 +87,12 @@ type RowView = {
   /** The saved mark may be cleared. */
   clearable: boolean;
   error: string | null;
+  /** Something to check that does not stop the save. */
+  hint: string | null;
   late: boolean;
+  early: boolean;
+  /** The day is a weekly off or a holiday. */
+  offDay: boolean;
   worked: number;
   nightShift: boolean;
 };
@@ -109,6 +116,9 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
         const changed = saveKey(draft) !== saveKey(original);
         const editable = !locked && (row.mark ? sheet.can.edit : sheet.can.create);
         const timedNow = isTimed(draft.status);
+        const fullDay = draft.status === "present" && kind === "working";
+        // The page refreshes by itself; a row edited before someone else changed its mark must not replace it.
+        const stale = changed && draft.seen !== (row.mark?.updatedAt ?? null);
         return {
           row,
           draft,
@@ -116,14 +126,22 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
           clearing: changed && !draft.status && row.mark !== null,
           editable,
           clearable: !locked && row.mark !== null && sheet.can.delete,
-          error: changed ? rowError(draft, future, rules) : null,
+          error: stale ? "Someone else changed this mark. Undo this row to see it" : changed ? rowError(draft, future, rules) : null,
+          hint:
+            fullDay && isShort(draft.inTime, draft.outTime, rules)
+              ? `Less than ${formatNumber(rules.halfDayHours)} hours of work, but paid as a full day. Check the status`
+              : isTimed(draft.status) && draft.inTime && !draft.outTime && date < sheet.today
+                ? "No out time, so no hours are counted"
+                : null,
           // As calcSalary counts it: only a full day at work on a working day can be late.
-          late: draft.status === "present" && kind === "working" && isLate(draft.inTime, rules),
-          worked: timedNow ? workedMinutes(draft.inTime, draft.outTime) : 0,
+          late: fullDay && isLate(draft.inTime, rules),
+          early: fullDay && isEarly(draft.inTime, draft.outTime, rules),
+          offDay: kind !== "working",
+          worked: timedNow ? countedMinutes(draft.inTime, draft.outTime, rules) : 0,
           nightShift: timedNow && draft.inTime !== null && draft.outTime !== null && (toMinutes(draft.outTime) ?? 0) < (toMinutes(draft.inTime) ?? 0),
         };
       }),
-    [rows, edits, locked, sheet.can, future, rules, kind],
+    [rows, edits, locked, sheet.can, sheet.today, date, future, rules, kind],
   );
 
   const changedViews = views.filter((v) => v.changed);
@@ -201,7 +219,7 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
       return copy;
     });
 
-  const markClear = (row: DailyRow) => update(row, () => EMPTY);
+  const markClear = (row: DailyRow) => update(row, (d) => ({ ...EMPTY, seen: d.seen }));
 
   const bulkTargets = views.filter((v) => !v.row.mark && !v.draft.status && v.editable);
   const markAllPresent = () =>
@@ -234,6 +252,7 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
             inTime: isTimed(draft.status) ? draft.inTime : null,
             outTime: isTimed(draft.status) && draft.inTime ? draft.outTime : null,
             notes: draft.notes.trim() || undefined,
+            seenUpdatedAt: draft.seen,
           })),
         });
         if (result.ok) {
@@ -244,7 +263,7 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
         }
       }
       if (toClear.length) {
-        const result = await clearDay({ date, employeeIds: toClear.map((v) => v.row.employeeId) });
+        const result = await clearDay({ date, employeeIds: toClear.map((v) => v.row.employeeId), seen: Object.fromEntries(toClear.map((v) => [v.row.employeeId, v.draft.seen])) });
         if (result.ok) {
           cleared = result.data.cleared;
           done.push(...toClear.map((v) => v.row.employeeId));
@@ -380,7 +399,7 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
                     </TableCell>
                     <TableCell className="py-2.5 align-top whitespace-normal">
                       <NotesCell view={v} {...controls} />
-                      {v.error ? <p className="mt-1 text-xs text-danger">{v.error}</p> : null}
+                      <RowMessage view={v} />
                     </TableCell>
                     <TableCell className="py-2.5 align-top">
                       <RowActions view={v} {...controls} />
@@ -396,6 +415,7 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
       <p className="text-xs text-muted-foreground">
         {formatNumber(shown.length)} of {formatNumber(rows.length)} {rows.length === 1 ? "person" : "people"} shown. Late means an in time after {rules.workStart} plus{" "}
         {rules.graceMinutes} minutes of grace. An out time before the in time is a night shift that ended the next day.
+        {rules.breakMinutes ? ` Hours leave out a break of ${formatNumber(rules.breakMinutes)} minutes on days longer than a half day.` : ""}
       </p>
 
       {changes ? (
@@ -457,7 +477,10 @@ function StatusCell({ view, future, offHint, pending, setStatus }: { view: RowVi
     );
   }
   // Ahead of the day: leave, holidays and weekly offs, and a half day of leave (it then needs a leave type).
-  const options = ATTENDANCE_STATUSES.filter((s) => !future || FUTURE_STATUSES.includes(s.value) || s.value === "half_day" || s.value === draft.status);
+  // Nobody is absent on a weekly off or holiday.
+  const options = ATTENDANCE_STATUSES.filter(
+    (s) => s.value === draft.status || ((!future || FUTURE_STATUSES.includes(s.value) || (s.value === "half_day" && !view.offDay)) && !(view.offDay && s.value === "absent")),
+  );
   return (
     <div className="flex flex-col items-start gap-1">
       <Select value={draft.status ?? ""} onValueChange={(v) => setStatus(row, v as AttendanceStatus)} disabled={pending}>
@@ -491,6 +514,7 @@ function leaveOptions(rules: HrRules, current: string | null) {
 function LeaveCell({ view, rules, future, offHint, pending, update }: { view: RowView } & Controls) {
   const { row, draft, editable } = view;
   if (!takesLeave(draft.status)) return <span className="sr-only">No leave</span>;
+  if (draft.status === "half_day" && view.offDay && !future) return <span className="text-xs text-muted-foreground">Other half is the day off</span>;
   const name = rules.leaveTypes.find((t) => t.code === draft.leaveType)?.name;
   if (!editable) {
     return draft.leaveType ? (
@@ -558,8 +582,15 @@ function HoursCell({ view }: { view: RowView }) {
         </span>
       ) : null}
       {view.late ? <StatusBadge tone="warning">Late</StatusBadge> : null}
+      {view.early ? <StatusBadge tone="warning">Early</StatusBadge> : null}
     </div>
   );
+}
+
+/** What stops the row from saving, or something to check. */
+function RowMessage({ view }: { view: RowView }) {
+  if (view.error) return <p className="mt-1 text-xs text-danger">{view.error}</p>;
+  return view.hint ? <p className="mt-1 text-xs text-warning">{view.hint}</p> : null;
 }
 
 function NotesCell({ view, pending, update }: { view: RowView } & Controls) {
@@ -621,6 +652,7 @@ function RowCard({ view, ...controls }: { view: RowView } & Controls) {
         <EmployeeCell row={view.row} />
         <div className="flex shrink-0 items-center gap-1">
           {view.late ? <StatusBadge tone="warning">Late</StatusBadge> : null}
+          {view.early ? <StatusBadge tone="warning">Left early</StatusBadge> : null}
           <RowActions view={view} {...controls} />
         </div>
       </div>
@@ -642,11 +674,11 @@ function RowCard({ view, ...controls }: { view: RowView } & Controls) {
         {view.worked ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span>Worked</span>
-            <HoursCell view={{ ...view, late: false }} />
+            <HoursCell view={{ ...view, late: false, early: false }} />
           </div>
         ) : null}
         {view.editable || draft.notes ? <NotesCell view={view} {...controls} /> : null}
-        {error ? <p className="text-xs text-danger">{error}</p> : null}
+        <RowMessage view={view} />
       </div>
     </div>
   );

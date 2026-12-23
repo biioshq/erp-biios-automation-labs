@@ -26,7 +26,8 @@ export const PayrollAdjustment: Model<PayrollAdjustmentDoc> =
  * A month whose salary from attendance was finalised: the salary lines as they were then
  * (src/features/hr/salary/calc.ts SalaryLine), so later changes to rules or attendance do not
  * change them. While a month is finalised, its attendance, leave and adjustments are locked.
- * Reopening keeps the document with status "reopened"; finalising again replaces the lines.
+ * Reopening keeps the document with status "reopened"; finalising again replaces the lines and
+ * keeps the replaced ones in `history` (the last 20).
  * Nothing here posts to Expenses: the salary schedules in Recurring still post the expenses.
  */
 const payrollRunSchema = new Schema(
@@ -40,6 +41,10 @@ const payrollRunSchema = new Schema(
     finalisedAt: { type: Date },
     reopenedBy: { type: Schema.Types.ObjectId, ref: "User" },
     reopenedAt: { type: Date },
+    /** Set on reopening: work the month out with the rules it was finalised with, not the current ones. */
+    keepRules: { type: Boolean },
+    /** What earlier finalisings stored: { lines, rules, totals, finalisedBy, finalisedAt }, oldest first. */
+    history: { type: [Schema.Types.Mixed], default: undefined },
   },
   { timestamps: true, minimize: false },
 );

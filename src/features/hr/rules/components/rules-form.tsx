@@ -93,7 +93,7 @@ export function RulesForm({
   return (
     <form onSubmit={submit} noValidate className="min-w-0 space-y-5" aria-label="Attendance rules">
       <fieldset disabled={readOnly} className="min-w-0 space-y-5">
-        <FormSection title="Office hours" icon={<Clock />} description="India time. Used to flag late arrivals and to suggest a status from the in and out times." className="min-w-0">
+        <FormSection title="Office hours" icon={<Clock />} description="India time. Used to flag late arrivals, count hours and suggest a status from the in and out times." className="min-w-0">
           <div className="grid gap-4 sm:grid-cols-2">
             <TimeField control={control} name="workStart" label="Office starts" disabled={readOnly} />
             <TimeField control={control} name="workEnd" label="Office ends" disabled={readOnly} />
@@ -105,7 +105,15 @@ export function RulesForm({
               step={1}
               description="An arrival after the start time plus this counts as late."
               disabled={readOnly}
-              className="sm:col-span-2"
+            />
+            <NumberField
+              control={control}
+              name="breakMinutes"
+              label="Unpaid break"
+              suffix="min"
+              step={5}
+              description="Lunch, taken off the hours of days longer than a half day. 0 counts the whole time between in and out."
+              disabled={readOnly}
             />
             <NumberField
               control={control}
@@ -122,7 +130,7 @@ export function RulesForm({
               label="Hours for a half day"
               suffix="hours"
               step={0.5}
-              description="Fewer hours than this suggests absent."
+              description="Fewer hours than this shows a warning on the daily sheet. The pay follows the status you mark."
               disabled={readOnly}
             />
           </div>
@@ -164,6 +172,21 @@ export function RulesForm({
               onPick={(rate) => form.setValue("overtimeRate", rate, { shouldDirty: true, shouldValidate: formState.isSubmitted })}
             />
           </div>
+          <Controller
+            control={control}
+            name="countEarlyLeaving"
+            render={({ field }) => (
+              <label className="flex min-h-10 items-start justify-between gap-4 rounded-lg border bg-card px-3.5 py-3">
+                <span className="min-w-0 space-y-0.5">
+                  <span className="block text-sm font-medium">Count leaving early like a late arrival</span>
+                  <span className="block text-xs text-pretty text-muted-foreground">
+                    Leaving more than the grace time before the office ends is flagged, and counts with the late arrivals above.
+                  </span>
+                </span>
+                <Switch checked={Boolean(field.value)} onCheckedChange={field.onChange} disabled={readOnly} className="mt-0.5" />
+              </label>
+            )}
+          />
         </FormSection>
 
         <FormSection title="Leave" icon={<CalendarX />} description="Leave types HR can record, and when the leave year starts for yearly allowances." className="min-w-0">
@@ -208,7 +231,7 @@ export function RulesForm({
 
       <p className="flex items-start gap-2 text-xs text-muted-foreground">
         <Info className="mt-px size-3.5 shrink-0" aria-hidden />
-        Changes apply to every month whose salary is not finalised yet. A finalised month keeps the rules it was finalised with until it is reopened.
+        Changes apply to every month whose salary is not finalised yet. A finalised month keeps the rules it was finalised with, also when it is reopened, unless you choose the current rules then.
       </p>
 
       {canEdit ? (
@@ -505,11 +528,11 @@ function LeaveTypeRows({
                 name={`leaveTypes.${index}.code`}
                 render={({ field, fieldState }) => (
                   <Field data-invalid={fieldState.invalid || undefined} className="gap-1">
-                    <FieldLabel htmlFor={`${id}-${f.id}-code`} className="text-xs sm:sr-only">
+                    <FieldLabel htmlFor={`${id}-${index}-code`} className="text-xs sm:sr-only">
                       Code
                     </FieldLabel>
                     <Input
-                      id={`${id}-${f.id}-code`}
+                      id={`${id}-${index}-code`}
                       name={field.name}
                       ref={field.ref}
                       onBlur={field.onBlur}
@@ -532,11 +555,11 @@ function LeaveTypeRows({
                 name={`leaveTypes.${index}.name`}
                 render={({ field, fieldState }) => (
                   <Field data-invalid={fieldState.invalid || undefined} className="col-span-2 row-start-2 gap-1 sm:col-span-1 sm:row-start-auto">
-                    <FieldLabel htmlFor={`${id}-${f.id}-name`} className="text-xs sm:sr-only">
+                    <FieldLabel htmlFor={`${id}-${index}-name`} className="text-xs sm:sr-only">
                       Name
                     </FieldLabel>
                     <Input
-                      id={`${id}-${f.id}-name`}
+                      id={`${id}-${index}-name`}
                       name={field.name}
                       ref={field.ref}
                       onBlur={field.onBlur}
@@ -550,20 +573,20 @@ function LeaveTypeRows({
                   </Field>
                 )}
               />
-              <QuotaInput control={control} index={index} inputId={`${id}-${f.id}-quota`} />
+              <QuotaInput control={control} index={index} inputId={`${id}-${index}-quota`} />
               <Controller
                 control={control}
                 name={`leaveTypes.${index}.paid`}
                 render={({ field }) => (
                   <div className="col-span-1 row-start-3 flex min-h-9 items-center gap-2 sm:row-start-auto">
                     <Switch
-                      id={`${id}-${f.id}-paid`}
+                      id={`${id}-${index}-paid`}
                       checked={Boolean(field.value)}
                       onCheckedChange={field.onChange}
                       disabled={readOnly}
                       aria-label={`${rowLabel} is paid`}
                     />
-                    <label htmlFor={`${id}-${f.id}-paid`} className="text-sm">
+                    <label htmlFor={`${id}-${index}-paid`} className="text-sm">
                       {field.value ? "Paid" : "Unpaid"}
                     </label>
                   </div>
@@ -587,6 +610,18 @@ function LeaveTypeRows({
                 </div>
               )}
             </div>
+            {typeof current[index]?.yearlyQuota === "number" ? (
+              <Controller
+                control={control}
+                name={`leaveTypes.${index}.prorate`}
+                render={({ field }) => (
+                  <label className="mt-2 flex w-fit items-center gap-2 text-xs text-muted-foreground">
+                    <Checkbox checked={Boolean(field.value)} disabled={readOnly} onCheckedChange={(v) => field.onChange(v === true)} aria-label={`${rowLabel}: part of the allowance for people who join during the year`} />
+                    People who join during the leave year get only their months&apos; share
+                  </label>
+                )}
+              />
+            ) : null}
             {used && !readOnly ? (
               <p className="mt-2 text-xs text-muted-foreground">
                 Used on {dayCount(used)} of attendance, so the code stays and the type cannot be removed. You can still change its name, pay and allowance.

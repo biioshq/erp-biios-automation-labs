@@ -69,6 +69,7 @@ export { Invoice, type InvoiceDoc } from "./invoice";
 export { Scenario, type ScenarioDoc, ForecastSnapshot, type ForecastSnapshotDoc } from "./scenario";
 export { Attendance, type AttendanceDoc } from "./attendance";
 export { HrHoliday, type HrHolidayDoc } from "./hr-holiday";
+export { LeaveOpening, type LeaveOpeningDoc } from "./leave-opening";
 export { HrSettings, type HrSettingsDoc } from "./hr-settings";
 export { PayrollAdjustment, type PayrollAdjustmentDoc, PayrollRun, type PayrollRunDoc } from "./payroll";
 export { CompanyProfile, type CompanyProfileDoc } from "./company-profile";

@@ -1,5 +1,5 @@
 import type { AttendanceStatus, LeaveType } from "../constants";
-import type { DayKind } from "../salary/calc";
+import type { DayKind, LeaveOpeningDays } from "../salary/calc";
 
 /** Shapes the leaves page, its queries and its actions share. Client-safe. */
 
@@ -44,6 +44,10 @@ export type LeaveBalanceRow = {
   designation: string | null;
   /** Leave days used in the leave year, by type code. */
   used: Record<string, number>;
+  /** This person's allowance by type code: their share of the year and any extra days included. Null means no limit. */
+  allowance: Record<string, number | null>;
+  /** Starting balance by type code, where one was entered. Its used days are part of `used`. */
+  opening: Record<string, LeaveOpeningDays>;
   total: number;
 };
 

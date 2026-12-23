@@ -9,8 +9,8 @@ import { fromDateInput, toDateInput } from "@/lib/dates";
 import { formatDate } from "@/lib/format";
 import { TIMED_STATUSES, attendanceStatusLabel } from "../constants";
 import { clearDaySchema, markDaySchema } from "../schemas";
-import { leaveTypeOf } from "../salary/calc";
-import { assertMonthsOpen, employedOn, getHrRules, monthOf, todayIST } from "../server";
+import { dayKind, leaveTypeOf, leaveUnits } from "../salary/calc";
+import { assertLaterLeaveOpen, assertMonthsOpen, employedOn, holidaysBetween, monthOf, rulesForMonth, todayIST } from "../server";
 import { allowedAhead } from "./types";
 
 const REVALIDATE: [string, "layout"][] = [["/hr", "layout"]];
@@ -21,6 +21,14 @@ function nameList(names: string[]): string {
   if (names.length === 2) return `${names[0]} and ${names[1]}`;
   if (names.length === 3) return `${names[0]}, ${names[1]} and ${names[2]}`;
   return `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+}
+
+/** The save was made from a sheet that no longer shows the saved marks: name the people and stop, so nothing newer is replaced. */
+function changedSince(names: string[]): AppError {
+  return new AppError(
+    `Someone else changed the attendance of ${nameList(names)} after you opened this sheet. Nothing was saved. Undo ${names.length === 1 ? "that row" : "those rows"} to see the newer mark, then save again.`,
+    "conflict",
+  );
 }
 
 /**
@@ -67,8 +75,10 @@ export const markDay = defineAction(
 
     // New marks need create; changes to saved marks need edit.
     const day = fromDateInput(date);
-    const existing = await Attendance.find({ employee: { $in: objectIds }, date: day }, { employee: 1, status: 1, leaveType: 1, leaveBatch: 1 }).lean();
+    const existing = await Attendance.find({ employee: { $in: objectIds }, date: day }, { employee: 1, status: 1, leaveType: 1, leaveBatch: 1, updatedAt: 1 }).lean();
     const saved = new Map(existing.map((a) => [String(a.employee), a]));
+    const stale = entries.filter((e) => e.seenUpdatedAt !== undefined && e.seenUpdatedAt !== (saved.get(e.employeeId)?.updatedAt?.toISOString() ?? null));
+    if (stale.length) throw changedSince(stale.map((e) => byId.get(e.employeeId)!.name));
     const marked = new Set(saved.keys());
     const creating = entries.filter((e) => !marked.has(e.employeeId));
     const changing = entries.filter((e) => marked.has(e.employeeId));
@@ -80,7 +90,15 @@ export const markDay = defineAction(
     }
 
     // Leave types must be in the attendance rules.
-    const { rules } = await getHrRules();
+    const [rules, holidays] = await Promise.all([rulesForMonth(monthOf(date)), holidaysBetween(date, date)]);
+    const { kind } = dayKind(date, rules, new Map(holidays.map((h) => [h.date, h.name])));
+    const absentOnOffDay = kind === "working" ? [] : entries.filter((e) => e.status === "absent" && saved.get(e.employeeId)?.status !== "absent");
+    if (absentOnOffDay.length) {
+      throw new AppError(
+        `${formatDate(fromDateInput(date))} is a ${kind === "holiday" ? "holiday" : "weekly off"}, so nobody can be marked absent on it (${nameList(absentOnOffDay.map((e) => byId.get(e.employeeId)!.name))}).`,
+        "invalid",
+      );
+    }
     const fieldErrors: Record<string, string[]> = {};
     const badLeave: string[] = [];
     entries.forEach((e, i) => {
@@ -95,11 +113,20 @@ export const markDay = defineAction(
       throw new AppError(`Pick a leave type from the attendance rules for ${nameList(badLeave)}.`, "invalid", fieldErrors);
     }
 
+    // Leave that starts or stops counting changes what later months had left.
+    const units = (m: { status: string; leaveType?: string | null } | undefined) => (m ? leaveUnits(m, kind) : 0);
+    const leaveChanged = entries.some((e) => {
+      const before = saved.get(e.employeeId);
+      return units(before) !== units(e) || (units(e) > 0 && (before?.leaveType ?? null) !== e.leaveType);
+    });
+    if (leaveChanged) await assertLaterLeaveOpen([monthOf(date)]);
+
     const userId = new Types.ObjectId(user.id);
     const ops = entries.map((e) => {
       // Nobody has come in yet on a day still to come, so it has no times.
       const timed = TIMED_STATUSES.includes(e.status) && !future;
-      const leaveType = e.status === "leave" || e.status === "half_day" ? (leaveTypeOf(rules, e.leaveType)?.code ?? null) : null;
+      // Half a day worked on a day off: the rest is the day off, so it carries no leave.
+      const leaveType = e.status === "leave" || (e.status === "half_day" && (kind === "working" || future)) ? (leaveTypeOf(rules, e.leaveType)?.code ?? null) : null;
       const set: Record<string, unknown> = { status: e.status, updatedBy: userId };
       const unset: Record<string, ""> = {};
       if (leaveType) set.leaveType = leaveType;
@@ -133,12 +160,20 @@ export const markDay = defineAction(
 /** Clears marks for a day: those people go back to "not marked". */
 export const clearDay = defineAction(
   clearDaySchema,
-  async ({ date, employeeIds }) => {
+  async ({ date, employeeIds, seen }) => {
     await assertMonthsOpen([monthOf(date)]);
-    const result = await Attendance.deleteMany({
-      employee: { $in: [...new Set(employeeIds)].map((id) => new Types.ObjectId(id)) },
-      date: fromDateInput(date),
+    const filter = { employee: { $in: [...new Set(employeeIds)].map((id) => new Types.ObjectId(id)) }, date: fromDateInput(date) };
+    const marks = await Attendance.find(filter, { employee: 1, status: 1, leaveType: 1, updatedAt: 1 }).lean();
+    const stale = marks.filter((m) => {
+      const at = seen?.[String(m.employee)];
+      return at !== undefined && at !== (m.updatedAt?.toISOString() ?? null);
     });
+    if (stale.length) {
+      const people = await Employee.find({ _id: { $in: stale.map((m) => m.employee) } }, { name: 1 }).lean();
+      throw changedSince(people.map((p) => p.name));
+    }
+    if (marks.some((m) => leaveUnits(m, "working") > 0)) await assertLaterLeaveOpen([monthOf(date)]);
+    const result = await Attendance.deleteMany(filter);
     return { cleared: result.deletedCount ?? 0 };
   },
   { permission: "hr.attendance:delete", revalidate: REVALIDATE, message: "Marks cleared" },

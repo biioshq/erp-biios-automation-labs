@@ -2,12 +2,12 @@ import "server-only";
 
 import { Types } from "mongoose";
 import { connectDB } from "@/server/db";
-import { Attendance, Employee, HrHoliday, HrSettings, PayrollAdjustment, PayrollRun } from "@/server/models";
+import { Attendance, Employee, HrHoliday, HrSettings, LeaveOpening, PayrollAdjustment, PayrollRun } from "@/server/models";
 import { AppError } from "@/server/errors";
 import { fromDateInput, toDateInput } from "@/lib/dates";
 import { DEFAULT_HR_RULES, type HrRules } from "./constants";
 import { hrRulesSchema } from "./schemas";
-import { addMonths, daysInMonth, leaveYearStart, type CalcEmployee, type CalcHoliday, type CalcMark } from "./salary/calc";
+import { addMonths, dayKind, daysInMonth, leaveUnits, leaveYearStart, type CalcEmployee, type CalcHoliday, type CalcMark, type LeaveOpeningDays } from "./salary/calc";
 
 /**
  * Shared server reads and checks for HR. Every HR page and action goes through these, so the
@@ -23,7 +23,7 @@ const globalForHr = globalThis as unknown as { __hrIndexes?: Promise<void> };
  * Only the new HR collections are touched. A failure is logged and retried later; it never blocks HR.
  */
 export function ensureHrIndexes(): Promise<void> {
-  globalForHr.__hrIndexes ??= Promise.all([Attendance, HrHoliday, HrSettings, PayrollAdjustment, PayrollRun].map((m) => m.createIndexes()))
+  globalForHr.__hrIndexes ??= Promise.all([Attendance, HrHoliday, HrSettings, LeaveOpening, PayrollAdjustment, PayrollRun].map((m) => m.createIndexes()))
     .then(() => undefined)
     .catch((error) => {
       console.error("[hr] could not create the HR indexes; will try again", error);
@@ -59,6 +59,53 @@ export async function getHrRules(): Promise<{ rules: HrRules; saved: boolean; up
   return { rules: parsed.data, saved: true, updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null };
 }
 
+/** The rules stored with a finalised month, or null when they were not stored or do not validate. */
+export function storedRules(raw: unknown): HrRules | null {
+  if (!raw || typeof raw !== "object") return null;
+  const parsed = hrRulesSchema.safeParse({ ...DEFAULT_HR_RULES, ...(raw as Partial<HrRules>) });
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * The rules each of these months is worked out with: a finalised month, and one reopened with its
+ * rules kept, use the rules stored with it; every other month uses the current ones. A reopened month
+ * also knows leave types added since, so leave recorded with one while correcting it is not lost.
+ */
+export async function rulesByMonth(months: string[]): Promise<(month: string) => HrRules> {
+  const [{ rules }, runs] = await Promise.all([
+    getHrRules(),
+    PayrollRun.find({ month: { $in: [...new Set(months)] } }, { month: 1, status: 1, keepRules: 1, rules: 1 }).lean(),
+  ]);
+  const own = new Map<string, HrRules>();
+  for (const run of runs) {
+    if (run.status !== "finalised" && !run.keepRules) continue;
+    const stored = storedRules(run.rules);
+    if (!stored) continue;
+    const known = new Set(stored.leaveTypes.map((t) => t.code));
+    own.set(run.month, run.status === "finalised" ? stored : { ...stored, leaveTypes: [...stored.leaveTypes, ...rules.leaveTypes.filter((t) => !known.has(t.code))] });
+  }
+  return (month) => own.get(month) ?? rules;
+}
+
+/** The rules one month is worked out with (see rulesByMonth). */
+export async function rulesForMonth(month: string): Promise<HrRules> {
+  return (await rulesByMonth([month]))(month);
+}
+
+/** The months ("YYYY-MM") a range of days touches. */
+export function monthsBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let m = monthOf(from); m <= monthOf(to); m = addMonths(m, 1)) out.push(m);
+  return out;
+}
+
+/** The monthly salary in force in `month`: the last change that applies from it or earlier. */
+export function salaryIn(month: string, employee: { monthlySalary?: number | null; salaryHistory?: { from: string; amount: number }[] | null }): number {
+  const history = employee.salaryHistory ?? [];
+  const row = history.filter((h) => h.from <= month).at(-1) ?? history[0];
+  return Number(row?.amount ?? employee.monthlySalary ?? 0);
+}
+
 /** Holidays from `from` to `to` ("YYYY-MM-DD", both included), oldest first. */
 export async function holidaysBetween(from: string, to: string): Promise<(CalcHoliday & { id: string })[]> {
   await connectDB();
@@ -78,7 +125,7 @@ export type HrEmployee = CalcEmployee & {
  * Employees who were employed on at least one day from `from` to `to`: joined on or before `to`
  * (or no join date), and not gone before `from` (no exit date, or an exit date on or after `from`).
  * Someone marked "exited" without an exit date has no days to mark and is left out.
- * `monthlySalary` is 0 unless `withSalary` (callers pass it only with the salaries data permission).
+ * `monthlySalary` is the one in force in the month of `to`, and 0 unless `withSalary` (callers pass it only with the salaries data permission).
  */
 export async function employeesBetween(from: string, to: string, opts: { withSalary: boolean }): Promise<HrEmployee[]> {
   await connectDB();
@@ -91,7 +138,7 @@ export async function employeesBetween(from: string, to: string, opts: { withSal
         { $or: [{ exitDate: { $gte: start } }, { $and: [{ $or: [{ exitDate: null }, { exitDate: { $exists: false } }] }, { status: { $ne: "exited" } }] }] },
       ],
     },
-    { code: 1, name: 1, designation: 1, department: 1, status: 1, employmentType: 1, joinDate: 1, exitDate: 1, ...(opts.withSalary ? { monthlySalary: 1 } : {}) },
+    { code: 1, name: 1, designation: 1, department: 1, status: 1, employmentType: 1, joinDate: 1, exitDate: 1, ...(opts.withSalary ? { monthlySalary: 1, salaryHistory: 1 } : {}) },
   )
     .sort({ name: 1 })
     .lean();
@@ -105,7 +152,7 @@ export async function employeesBetween(from: string, to: string, opts: { withSal
     employmentType: e.employmentType ?? "full_time",
     joinDate: e.joinDate ? toDateInput(e.joinDate) : null,
     exitDate: e.exitDate ? toDateInput(e.exitDate) : null,
-    monthlySalary: opts.withSalary ? Number(e.monthlySalary ?? 0) : 0,
+    monthlySalary: opts.withSalary ? salaryIn(monthOf(to), e) : 0,
   }));
 }
 
@@ -143,19 +190,38 @@ export async function marksBetween(
 
 /**
  * Leave days of each type each employee used from the start of the leave year up to (not
- * including) `month`. A half day with a leave type counts half a day.
+ * including) `month`, counted as calcSalary counts them, each day by its own month's rules, and only
+ * on days they were employed.
  */
-export async function leaveUsedBefore(month: string, leaveYearStartMonth: number, employeeIds: string[]): Promise<Map<string, Record<string, number>>> {
-  const first = leaveYearStart(month, leaveYearStartMonth);
+export async function leaveUsedBefore(month: string, rules: HrRules, employees: Pick<HrEmployee, "id" | "joinDate" | "exitDate">[]): Promise<Map<string, Record<string, number>>> {
+  const first = leaveYearStart(month, rules.leaveYearStartMonth);
   const out = new Map<string, Record<string, number>>();
-  if (first >= month || !employeeIds.length) return out;
-  const last = addMonths(month, -1);
-  const rows = await marksBetween(`${first}-01`, monthRange(last).to, employeeIds);
+  if (first >= month || !employees.length) return out;
+  const from = `${first}-01`;
+  const { to } = monthRange(addMonths(month, -1));
+  const [rows, holidayList, rulesOf] = await Promise.all([marksBetween(from, to, employees.map((e) => e.id)), holidaysBetween(from, to), rulesByMonth(monthsBetween(from, to))]);
+  const holidays = new Map(holidayList.map((h) => [h.date, h.name]));
+  const byId = new Map(employees.map((e) => [e.id, e]));
   for (const r of rows) {
-    if (!r.leaveType || (r.status !== "leave" && r.status !== "half_day")) continue;
+    const person = byId.get(r.employeeId);
+    if (!r.leaveType || !person || !employedOn(person, r.date)) continue;
+    const units = leaveUnits(r, dayKind(r.date, rulesOf(monthOf(r.date)), holidays).kind);
+    if (!units) continue;
     const used = out.get(r.employeeId) ?? {};
-    used[r.leaveType] = (used[r.leaveType] ?? 0) + (r.status === "leave" ? 1 : 0.5);
+    used[r.leaveType] = (used[r.leaveType] ?? 0) + units;
     out.set(r.employeeId, used);
+  }
+  return out;
+}
+
+/** Starting leave balances for the leave year that starts in `yearStart`: by employee id, then type code. */
+export async function leaveOpenings(yearStart: string, employeeIds?: string[]): Promise<Map<string, Record<string, LeaveOpeningDays>>> {
+  await connectDB();
+  const rows = await LeaveOpening.find({ yearStart, ...(employeeIds ? { employee: { $in: employeeIds.map((id) => new Types.ObjectId(id)) } } : {}) }).lean();
+  const out = new Map<string, Record<string, LeaveOpeningDays>>();
+  for (const r of rows) {
+    const id = String(r.employee);
+    out.set(id, { ...out.get(id), [r.leaveType]: { used: Number(r.used ?? 0), extra: Number(r.extra ?? 0) } });
   }
   return out;
 }
@@ -173,9 +239,33 @@ export async function finalisedMonths(months: string[]): Promise<Set<string>> {
 export async function assertMonthsOpen(months: string[]) {
   const locked = [...(await finalisedMonths(months))].sort();
   if (locked.length) {
-    const names = locked.map((m) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }));
     throw new AppError(
-      `The salary for ${names.join(" and ")} is finalised, so its attendance is locked. Reopen the month on the Salary tab to change it.`,
+      `The salary for ${monthNames(locked)} is finalised, so its attendance is locked. Reopen the month on the Salary tab to change it.`,
+      "conflict",
+    );
+  }
+}
+
+const monthNames = (months: string[]) =>
+  months.map((m) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })).join(" and ");
+
+/**
+ * Refuses a change to leave in these months while a later month of the same leave year is finalised:
+ * its salary was worked out from the leave used before it, so the yearly allowance would be paid twice
+ * or not at all. Call it only when the leave days change; other marks do not affect later months.
+ */
+export async function assertLaterLeaveOpen(months: string[]) {
+  if (!months.length) return;
+  const { rules } = await getHrRules();
+  const later = new Set<string>();
+  for (const m of new Set(months)) {
+    const end = addMonths(leaveYearStart(m, rules.leaveYearStartMonth), 11);
+    for (let n = addMonths(m, 1); n <= end; n = addMonths(n, 1)) later.add(n);
+  }
+  const locked = [...(await finalisedMonths([...later]))].sort();
+  if (locked.length) {
+    throw new AppError(
+      `The salary for ${monthNames(locked)} is finalised, and it was worked out from the leave used before it. Reopen ${locked.length === 1 ? "that month" : "those months"} on the Salary tab first, then change this leave.`,
       "conflict",
     );
   }

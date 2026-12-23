@@ -1,9 +1,9 @@
 "use client";
 
-import { useTransition } from "react";
+import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import { CalendarHeart, ChevronLeft, ChevronRight, Lock, Plus, Trash2 } from "lucide-react";
@@ -170,16 +170,25 @@ function AddHolidayForm({ year }: { year: number }) {
     defaultValues: { date: "", name: "" },
     ...formValidation,
   });
+  // Set when the server found leave on that day: the same day is saved again with the person's choice.
+  const [leaveOn, setLeaveOn] = useState<{ date: string; message: string } | null>(null);
+  const date = useWatch({ control: form.control, name: "date" });
+  const asking = leaveOn && leaveOn.date === date ? leaveOn : null;
 
-  const submit = form.handleSubmit((values) => {
+  const save = (recordedLeave?: "remove" | "keep") => form.handleSubmit((values) => {
     startTransition(async () => {
-      const result = await addHoliday(values);
+      const result = await addHoliday({ ...values, recordedLeave });
+      if (!result.ok && result.fieldErrors?.recordedLeave) {
+        setLeaveOn({ date: values.date, message: result.error });
+        return;
+      }
       if (!result.ok) {
         applyFieldErrors(result, form.setError);
         toast.error(result.error);
         return;
       }
       form.reset({ date: "", name: "" });
+      setLeaveOn(null);
       toast.success(result.message ?? "Holiday added");
       emitDataChanged();
       const addedYear = Number(values.date.slice(0, 4));
@@ -188,7 +197,7 @@ function AddHolidayForm({ year }: { year: number }) {
   });
 
   return (
-    <form onSubmit={submit} noValidate className="@container rounded-lg border bg-surface/40 p-3" aria-label="Add a holiday">
+    <form onSubmit={save()} noValidate className="@container rounded-lg border bg-surface/40 p-3" aria-label="Add a holiday">
       <div className="grid gap-3 @lg:grid-cols-[11rem_minmax(0,1fr)_auto] @lg:items-start">
         <DateField control={form.control} name="date" label="Date" required />
         <TextField control={form.control} name="name" label="Name" required placeholder="Diwali" />
@@ -197,6 +206,19 @@ function AddHolidayForm({ year }: { year: number }) {
           Add holiday
         </Button>
       </div>
+      {asking ? (
+        <div role="alert" className="mt-3 space-y-2 rounded-lg border border-warning/30 bg-warning/5 px-3 py-2.5 text-sm">
+          <p>{asking.message} Leave that stays still uses the yearly allowance.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" disabled={pending} onClick={() => void save("remove")()}>
+              Add and remove the leave
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => void save("keep")()}>
+              Add and keep the leave
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </form>
   );
 }

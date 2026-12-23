@@ -5,9 +5,8 @@ import { Types } from "mongoose";
 import { connectDB } from "@/server/db";
 import { Employee } from "@/server/models";
 import type { HrRules } from "../constants";
-import { employedOn, employeesBetween, finalisedMonths, holidaysBetween, marksBetween, monthOf, type HrEmployee } from "../server";
-import { dayKind, leaveTypeOf } from "../salary/calc";
-import { leaveUnits } from "./plan";
+import { employedOn, employeesBetween, finalisedMonths, holidaysBetween, leaveOpenings, marksBetween, monthsBetween, rulesByMonth, monthOf, type HrEmployee } from "../server";
+import { dayKind, leaveAllowance, leaveTypeOf, leaveUnits, leaveYearStart } from "../salary/calc";
 import type { LeaveBalances, LeaveBalanceType, LeaveRun } from "./types";
 
 /** Reads for the leaves page. Nothing here writes. */
@@ -18,7 +17,7 @@ type Mark = Awaited<ReturnType<typeof marksBetween>>[number];
 const marksInRange = cache((from: string, to: string) => marksBetween(from, to));
 const employeesInRange = cache((from: string, to: string) => employeesBetween(from, to, { withSalary: false }));
 
-const isLeaveMark = (m: Pick<Mark, "status" | "leaveType">) => leaveUnits(m) > 0;
+const isLeaveMark = (m: Pick<Mark, "status" | "leaveType">) => leaveUnits(m, "working") > 0;
 
 function nextDay(date: string): string {
   const [y, m, d] = date.split("-").map(Number);
@@ -50,7 +49,12 @@ export async function listLeaveRuns({
   rules: HrRules;
   employeeId?: string | null;
 }): Promise<LeaveRun[]> {
-  const [all, employees, holidayList] = await Promise.all([marksInRange(from, to), employeesInRange(from, to), holidaysBetween(from, to)]);
+  const [all, employees, holidayList, rulesOf] = await Promise.all([
+    marksInRange(from, to),
+    employeesInRange(from, to),
+    holidaysBetween(from, to),
+    rulesByMonth(monthsBetween(from, to)),
+  ]);
   const marks = employeeId ? all.filter((m) => m.employeeId === employeeId) : all;
   const holidays = new Map(holidayList.map((h) => [h.date, h.name]));
 
@@ -81,7 +85,7 @@ export async function listLeaveRuns({
   const onlyOffDaysBetween = (employee: string, a: string, b: string) => {
     const marked = markedDays.get(employee);
     for (let d = nextDay(a); d < b; d = nextDay(d)) {
-      if (marked?.has(d) || dayKind(d, rules, holidays).kind === "working") return false;
+      if (marked?.has(d) || dayKind(d, rulesOf(monthOf(d)), holidays).kind === "working") return false;
     }
     return true;
   };
@@ -129,7 +133,7 @@ export async function listLeaveRuns({
       paid: type ? type.paid : null,
       from: firstMark.date,
       to: group[group.length - 1].date,
-      days: group.reduce((sum, m) => sum + leaveUnits(m), 0),
+      days: group.reduce((sum, m) => sum + leaveUnits(m, dayKind(m.date, rulesOf(monthOf(m.date)), holidays).kind), 0),
       marks: group.length,
       halfDay: group.every((m) => m.status === "half_day"),
       reason: reasons.length ? reasons.join("; ") : null,
@@ -142,7 +146,7 @@ export async function listLeaveRuns({
 }
 
 /**
- * Leave used in a leave year: one row per person employed in it, the days of each type used.
+ * Leave used in a leave year, with what each person had used before the system and their own allowance: one row per person employed in it, the days of each type used.
  * Counted as calcSalary counts them: a leave day 1, a half day with a leave type 0.5, and only on
  * days the person was employed. Columns are the rules' leave types, then any other code found on
  * marks (a type since removed from the rules).
@@ -158,7 +162,15 @@ export async function leaveBalances({
   rules: HrRules;
   employeeId?: string | null;
 }): Promise<LeaveBalances> {
-  const [all, everyone] = await Promise.all([marksInRange(from, to), employeesInRange(from, to)]);
+  const yearStart = leaveYearStart(monthOf(from), rules.leaveYearStartMonth);
+  const [all, everyone, holidayList, openings, rulesOf] = await Promise.all([
+    marksInRange(from, to),
+    employeesInRange(from, to),
+    holidaysBetween(from, to),
+    leaveOpenings(yearStart),
+    rulesByMonth(monthsBetween(from, to)),
+  ]);
+  const holidays = new Map(holidayList.map((h) => [h.date, h.name]));
   const employees: HrEmployee[] = employeeId ? everyone.filter((e) => e.id === employeeId) : everyone;
   const byId = new Map(employees.map((e) => [e.id, e]));
 
@@ -171,7 +183,7 @@ export async function leaveBalances({
     if (!code) continue;
     if (!leaveTypeOf(rules, code)) extraCodes.add(code);
     const row = used.get(m.employeeId) ?? {};
-    row[code] = (row[code] ?? 0) + leaveUnits(m);
+    row[code] = (row[code] ?? 0) + leaveUnits(m, dayKind(m.date, rulesOf(monthOf(m.date)), holidays).kind);
     used.set(m.employeeId, row);
   }
 
@@ -183,13 +195,17 @@ export async function leaveBalances({
   return {
     types,
     rows: employees.map((e) => {
-      const u = used.get(e.id) ?? {};
+      const opening = openings.get(e.id) ?? {};
+      const u = { ...(used.get(e.id) ?? {}) };
+      for (const [code, o] of Object.entries(opening)) if (o.used) u[code] = (u[code] ?? 0) + o.used;
       return {
         employeeId: e.id,
         name: e.name,
         code: e.code,
         designation: e.designation ?? null,
         used: u,
+        allowance: Object.fromEntries(types.map((t) => [t.code, leaveAllowance(t, e.joinDate, yearStart, opening[t.code]?.extra)])),
+        opening,
         total: Object.values(u).reduce((s, n) => s + n, 0),
       };
     }),

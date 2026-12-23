@@ -25,6 +25,7 @@ export function HowItWorks({
 }) {
   const basis = SALARY_BASES.find((b) => b.value === rules.salaryBasis);
   const unmarked = UNMARKED_RULES.find((u) => u.value === rules.unmarkedDays);
+  const early = rules.countEarlyLeaving ? ` Leaving more than ${formatNumber(rules.graceMinutes)} minutes before ${rules.workEnd} counts the same way.` : "";
   const late =
     rules.lateMarksPerHalfDay > 0
       ? `Arriving more than ${formatNumber(rules.graceMinutes)} minutes after ${rules.workStart} is late. Every ${formatNumber(rules.lateMarksPerHalfDay)} late arrivals in a month cost half a day's salary.`
@@ -35,15 +36,22 @@ export function HowItWorks({
       : "Overtime is not paid.";
   const leaves = rules.leaveTypes.length
     ? rules.leaveTypes
-        .map((t) => `${t.name} (${t.code}): ${t.paid ? (t.yearlyQuota === null ? "paid, no limit" : `${formatNumber(t.yearlyQuota)} paid days a year`) : "unpaid"}`)
+        .map((t) => `${t.name} (${t.code}): ${t.paid ? (t.yearlyQuota === null ? "paid, no limit" : `${formatNumber(t.yearlyQuota)} paid days a year${t.prorate ? ", by months for people who join during the year" : ""}`) : "unpaid"}`)
         .join("; ")
     : "No leave types are set, so leave is not paid.";
 
   const items: [string, string][] = [
     ["Salary basis", `${basis?.label ?? rules.salaryBasis}. ${basis?.description ?? ""}`],
     ["Days nobody marked", `${unmarked?.label ?? rules.unmarkedDays}. ${unmarked?.description ?? ""}`],
-    ["Late arrivals", late],
+    ["Late arrivals", late + early],
     ["Overtime", overtime],
+    [
+      "Hours worked",
+      rules.breakMinutes
+        ? `The time between in and out, less a break of ${formatNumber(rules.breakMinutes)} minutes on days longer than ${formatNumber(rules.halfDayHours)} hours.`
+        : "The time between in and out. No break is taken off.",
+    ],
+    ["Weekly offs and holidays", "Paid, unless no working day in the month was paid and the person did not work on a day off."],
     [
       "Leave allowances",
       `${leaves}. Leave year ${leaveYearLabel(month, rules.leaveYearStartMonth)}, starting in ${MONTHS[rules.leaveYearStartMonth - 1] ?? "January"}. Paid leave beyond the allowance is loss of pay.`,

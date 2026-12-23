@@ -34,6 +34,8 @@ export const attendanceEntrySchema = z
     inTime: time,
     outTime: time,
     notes: optionalText(500),
+    /** When the saved mark was last changed as the sheet showed it (null: not marked). Stops an old sheet from replacing newer marks. */
+    seenUpdatedAt: z.string().max(40).nullable().optional(),
   })
   .superRefine((v, ctx) => {
     if (v.status === "leave" && !v.leaveType) ctx.addIssue({ code: "custom", path: ["leaveType"], message: "Pick the leave type" });
@@ -53,6 +55,8 @@ export type MarkDayInput = z.input<typeof markDaySchema>;
 export const clearDaySchema = z.object({
   date: dateInput,
   employeeIds: z.array(objectId).min(1).max(1000),
+  /** By employee id, as seenUpdatedAt above. */
+  seen: z.record(z.string(), z.string().max(40).nullable()).optional(),
 });
 
 /** Leave for one person over one day or a range of days. */
@@ -79,7 +83,12 @@ export const leaveFormSchema = z
 export type LeaveFormInput = z.input<typeof leaveFormSchema>;
 export type LeaveFormValues = z.output<typeof leaveFormSchema>;
 
-export const holidaySchema = z.object({ date: dateInput, name: requiredText("Name", 80) });
+export const holidaySchema = z.object({
+  date: dateInput,
+  name: requiredText("Name", 80),
+  /** What to do with leave already recorded on that day. Asked for only when there is some. */
+  recordedLeave: z.enum(["remove", "keep"]).optional(),
+});
 export const holidayIdSchema = z.object({ id: objectId });
 
 const leaveTypeSchema = z.object({
@@ -93,6 +102,7 @@ const leaveTypeSchema = z.object({
   name: requiredText("Name", 60),
   paid: z.boolean(),
   yearlyQuota: z.number().min(0, "Cannot be negative").max(366, "At most 366 days").nullable(),
+  prorate: z.boolean().optional().default(false),
 });
 
 const hhmm = z.string().regex(TIME_PATTERN, "Use a time like 09:30");
@@ -102,6 +112,9 @@ export const hrRulesSchema = z
     workStart: hhmm,
     workEnd: hhmm,
     graceMinutes: z.number({ error: "Enter a number" }).int("Whole minutes").min(0, "Cannot be negative").max(240, "At most 240 minutes"),
+    // Defaults, so rules saved before these existed still read the same.
+    breakMinutes: z.number({ error: "Enter a number" }).int("Whole minutes").min(0, "Cannot be negative").max(240, "At most 240 minutes").default(0),
+    countEarlyLeaving: z.boolean().default(false),
     fullDayHours: z.number({ error: "Enter a number" }).min(0.5, "At least half an hour").max(24, "At most 24 hours"),
     halfDayHours: z.number({ error: "Enter a number" }).min(0, "Cannot be negative").max(24, "At most 24 hours"),
     weeklyOffs: z.array(z.number().int().min(0).max(6)).max(6, "Leave at least one working day in the week"),
@@ -132,3 +145,16 @@ export const adjustmentSchema = z.object({
 export type AdjustmentInput = z.input<typeof adjustmentSchema>;
 
 export const monthSchema = z.object({ month: monthInput });
+
+/** Reopening keeps the rules the month was finalised with, unless asked for the current ones. */
+export const reopenMonthSchema = z.object({ month: monthInput, useCurrentRules: z.boolean().optional().default(false) });
+
+const leaveDays = z.number({ error: "Enter a number" }).min(0, "Cannot be negative").max(366, "At most 366 days").multipleOf(0.5, "Whole or half days");
+
+/** Leave one person used before this system had it, and days added to their allowance (carried forward), for one leave year. */
+export const leaveOpeningSchema = z.object({
+  employeeId: objectId,
+  yearStart: monthInput,
+  entries: z.array(z.object({ leaveType: z.string().trim().toUpperCase().min(1).max(12), used: leaveDays, extra: leaveDays })).min(1).max(20),
+});
+export type LeaveOpeningInput = z.input<typeof leaveOpeningSchema>;

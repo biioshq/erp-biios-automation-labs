@@ -5,8 +5,8 @@ import { connectDB } from "@/server/db";
 import { Employee } from "@/server/models";
 import { AppError } from "@/server/errors";
 import { toDateInput } from "@/lib/dates";
-import { employedOn, finalisedMonths, getHrRules, holidaysBetween, marksBetween, monthOf, monthRange } from "../server";
-import { addMonths, dayKind, leaveTypeOf, leaveYearLabel, leaveYearStart } from "../salary/calc";
+import { employedOn, finalisedMonths, holidaysBetween, leaveOpenings, marksBetween, monthOf, monthRange, monthsBetween, rulesByMonth } from "../server";
+import { addMonths, dayKind, leaveAllowance, leaveTypeOf, leaveUnits, leaveYearLabel, leaveYearStart } from "../salary/calc";
 import type { LeavePlan } from "./types";
 
 /**
@@ -27,23 +27,9 @@ export function datesBetween(from: string, to: string): string[] {
   return out;
 }
 
-/** The months ("YYYY-MM") a range of days touches. */
-export function monthsBetween(from: string, to: string): string[] {
-  const out: string[] = [];
-  for (let m = monthOf(from); m <= monthOf(to); m = addMonths(m, 1)) out.push(m);
-  return out;
-}
-
 /** The first and last day of the leave year that starts in `yearStart` ("YYYY-MM"). */
 export function leaveYearRange(yearStart: string): { from: string; to: string } {
   return { from: `${yearStart}-01`, to: monthRange(addMonths(yearStart, 11)).to };
-}
-
-/** Leave days a mark counts for, as calcSalary counts them: leave 1, a half day with a leave type 0.5. */
-export function leaveUnits(mark: { status: string; leaveType?: string | null }): number {
-  if (mark.status === "leave") return 1;
-  if (mark.status === "half_day" && mark.leaveType) return 0.5;
-  return 0;
 }
 
 export type LeavePlanInput = {
@@ -57,7 +43,10 @@ export type LeavePlanInput = {
 
 export async function planLeave(input: LeavePlanInput): Promise<LeavePlan> {
   await connectDB();
-  const { rules } = await getHrRules();
+  // Each day by the rules its own month is worked out with, as calcSalary counts it: a month reopened
+  // with its rules kept can have other weekly offs than the current rules. Covers the leave year too.
+  const rulesOf = await rulesByMonth(monthsBetween(`${addMonths(monthOf(input.from), -11)}-01`, `${addMonths(monthOf(input.to), 11)}-01`));
+  const rules = rulesOf(monthOf(input.from));
 
   const type = leaveTypeOf(rules, input.leaveType);
   if (!type) {
@@ -87,8 +76,9 @@ export async function planLeave(input: LeavePlanInput): Promise<LeavePlan> {
       skippedNotEmployed++;
       continue;
     }
-    const { kind, holidayName } = dayKind(date, rules, holidays);
-    if (input.skipOffDays && kind !== "working") {
+    const { kind, holidayName } = dayKind(date, rulesOf(monthOf(date)), holidays);
+    // The rest of a half day on a day off is the day off, so it is never leave.
+    if ((input.skipOffDays || input.halfDay) && kind !== "working") {
       skippedOff.push({ date, kind, holidayName });
       continue;
     }
@@ -113,12 +103,18 @@ export async function planLeave(input: LeavePlanInput): Promise<LeavePlan> {
   // Balance in the leave year that holds the first day, counted the way calcSalary counts it.
   const yearStart = leaveYearStart(monthOf(input.from), rules.leaveYearStartMonth);
   const year = leaveYearRange(yearStart);
-  const yearMarks = await marksBetween(year.from, year.to, [input.employeeId]);
-  let usedBefore = 0;
+  const [yearMarks, yearHolidays, openings] = await Promise.all([
+    marksBetween(year.from, year.to, [input.employeeId]),
+    holidaysBetween(year.from, year.to),
+    leaveOpenings(yearStart, [input.employeeId]),
+  ]);
+  const holidayOn = new Map(yearHolidays.map((h) => [h.date, h.name]));
+  const opening = openings.get(input.employeeId)?.[type.code];
+  let usedBefore = opening?.used ?? 0;
   let replaced = 0;
   for (const m of yearMarks) {
     if (m.leaveType !== type.code || !employedOn(person, m.date)) continue;
-    const units = leaveUnits(m);
+    const units = leaveUnits(m, dayKind(m.date, rulesOf(monthOf(m.date)), holidayOn).kind);
     usedBefore += units;
     if (recording.has(m.date)) replaced += units;
   }
@@ -137,7 +133,7 @@ export async function planLeave(input: LeavePlanInput): Promise<LeavePlan> {
     lockedMonths,
     balance: {
       yearLabel: leaveYearLabel(monthOf(input.from), rules.leaveYearStartMonth),
-      allowance: type.yearlyQuota,
+      allowance: leaveAllowance(type, person.joinDate, yearStart, opening?.extra),
       usedBefore,
       usedAfter: usedBefore - replaced + addedThisYear,
       spansYears: input.to > year.to,

@@ -1,7 +1,7 @@
 import "server-only";
 
 import { calcSalary, weekdayOf, type CalcEmployee, type CalcMark } from "../salary/calc";
-import { employeesBetween, finalisedMonths, getHrRules, holidaysBetween, marksBetween, monthRange, todayIST } from "../server";
+import { employeesBetween, finalisedMonths, holidaysBetween, marksBetween, monthRange, rulesForMonth, todayIST } from "../server";
 import { buildCell, monthLabel, weekdayName, type Register, type RegisterDay, type RegisterRow } from "./format";
 
 /**
@@ -14,8 +14,8 @@ import { buildCell, monthLabel, weekdayName, type Register, type RegisterDay, ty
 export async function getRegister(month: string): Promise<Register> {
   const { from, to } = monthRange(month);
   const today = todayIST();
-  const [{ rules }, holidays, employees, locked, marks] = await Promise.all([
-    getHrRules(),
+  const [rules, holidays, employees, locked, marks] = await Promise.all([
+    rulesForMonth(month),
     holidaysBetween(from, to),
     employeesBetween(from, to, { withSalary: false }),
     finalisedMonths([month]),

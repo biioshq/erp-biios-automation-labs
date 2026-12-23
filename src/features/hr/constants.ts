@@ -58,6 +58,8 @@ export type LeaveType = {
   paid: boolean;
   /** Days allowed per leave year; null means no limit. Paid leave beyond it is not paid. */
   yearlyQuota: number | null;
+  /** People who join during the leave year get only their months' share of the allowance. Off when missing. */
+  prorate?: boolean;
 };
 
 export type HrRules = {
@@ -66,6 +68,8 @@ export type HrRules = {
   workEnd: string;
   /** Minutes after the start time before an arrival counts as late. */
   graceMinutes: number;
+  /** Unpaid break taken off a day longer than a half day, in minutes. 0 counts the whole time between in and out. */
+  breakMinutes: number;
   /** Hours worked that make a full day; overtime counts after this. */
   fullDayHours: number;
   /** Hours worked that make at least a half day (used to suggest the status from the times). */
@@ -78,6 +82,8 @@ export type HrRules = {
   unmarkedDays: UnmarkedRule;
   /** Every this many late arrivals in a month cost half a day's salary. 0 turns it off. */
   lateMarksPerHalfDay: number;
+  /** Leaving before the office end (less the grace minutes) counts like a late arrival. */
+  countEarlyLeaving: boolean;
   /** Overtime is paid at this many times the hourly rate. 0 turns overtime pay off. */
   overtimeRate: number;
   leaveTypes: LeaveType[];
@@ -90,6 +96,7 @@ export const DEFAULT_HR_RULES: HrRules = {
   workStart: "09:30",
   workEnd: "18:30",
   graceMinutes: 15,
+  breakMinutes: 0,
   fullDayHours: 8,
   halfDayHours: 4,
   weeklyOffs: [0],
@@ -97,6 +104,7 @@ export const DEFAULT_HR_RULES: HrRules = {
   salaryBasis: "calendar_days",
   unmarkedDays: "paid",
   lateMarksPerHalfDay: 0,
+  countEarlyLeaving: false,
   overtimeRate: 0,
   leaveTypes: [
     { code: "CL", name: "Casual leave", paid: true, yearlyQuota: 12 },

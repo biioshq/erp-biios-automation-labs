@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { Download, Lock, LockOpen } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ConfirmDialog } from "@/components/shared/confirm-dialog";
 import { emitDataChanged } from "@/lib/events";
@@ -28,6 +30,8 @@ export function SalaryActions({
   hasLines: boolean;
 }) {
   const label = monthLabel(month);
+  const [reopening, setReopening] = useState(false);
+  const [useCurrentRules, setUseCurrentRules] = useState(false);
   const exportHref = (format: "xlsx" | "csv") => `/api/hr/salary/export?${new URLSearchParams({ month, format }).toString()}`;
 
   return (
@@ -53,17 +57,31 @@ export function SalaryActions({
 
       {canApprove && finalised ? (
         <ConfirmDialog
+          open={reopening}
+          onOpenChange={(open) => {
+            if (open) setUseCurrentRules(false);
+            setReopening(open);
+          }}
           trigger={
             <Button variant="outline">
               <LockOpen /> Reopen month
             </Button>
           }
           title={`Reopen ${label}?`}
-          description="Attendance, leave and adjustments for this month can be changed again, and the salary is worked out live from them. The saved lines are replaced when the month is finalised again. Expenses do not change."
+          description={
+            <>
+              Attendance, leave and adjustments for this month can be changed again, and the salary is worked out live from them. The saved lines are kept
+              in the month&apos;s history when it is finalised again. Expenses do not change.
+              <label className="mt-3 flex items-start gap-2.5 text-left text-foreground">
+                <Checkbox checked={useCurrentRules} onCheckedChange={(v) => setUseCurrentRules(v === true)} className="mt-0.5" />
+                <span>Use the current attendance rules. Leave this off to keep the rules the month was finalised with.</span>
+              </label>
+            </>
+          }
           confirmLabel="Reopen month"
           destructive={false}
           onConfirm={async () => {
-            const result = await reopenMonth({ month });
+            const result = await reopenMonth({ month, useCurrentRules });
             if (!result.ok) {
               toast.error(result.error);
               return false;

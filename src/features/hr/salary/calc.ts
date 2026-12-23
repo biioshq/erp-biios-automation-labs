@@ -4,13 +4,16 @@
  *
  * How a month works out (HrRules in ../constants):
  * - Days before the join date or after the exit date are not paid and do not count.
- * - Weekly offs and holidays are paid. A working day is paid when present, on paid leave within
+ * - Weekly offs and holidays are paid, also when someone is marked absent on one. A month in which no
+ *   working day was paid pays nothing for its off days either, unless the person worked on one. A working day is paid when present, on paid leave within
  *   the yearly allowance, or marked as a holiday / weekly off. Half a day is paid for a half day;
  *   the other half is paid only when it was paid leave. A half day worked on a weekly off or
- *   holiday without a leave type is paid in full (the rest is the off day) and its hours are overtime.
+ *   holiday is paid in full (the rest is the off day), uses no leave, and its hours are overtime.
+ * - Hours are the time between in and out less the break (rules.breakMinutes) on days longer than a half day.
  * - Absent, unpaid leave and paid leave beyond the allowance are loss of pay (LOP), and so is
  *   leave with a code the rules do not know (with a warning). So are late arrivals on full days,
- *   half a day for every `lateMarksPerHalfDay` of them, when that rule is on.
+ *   half a day for every `lateMarksPerHalfDay` of them, when that rule is on; leaving early counts
+ *   with them when `countEarlyLeaving` is on.
  * - A working day nobody marked counts as the rules say (present by default). Days still to come
  *   this month count as paid, so the current month shows what it will be if nothing changes.
  * - Salary earned = monthly salary × payable days ÷ base days (days in the month, 30, or working
@@ -42,6 +45,8 @@ export type CalcEmployee = {
 
 export type CalcHoliday = { date: string; name: string };
 
+export type LeaveOpeningDays = { used: number; extra: number };
+
 export type CalcInput = {
   /** "YYYY-MM" */
   month: string;
@@ -52,6 +57,8 @@ export type CalcInput = {
   holidays: CalcHoliday[];
   /** Leave days of each type (by code) used earlier in the same leave year, before this month. */
   leaveUsedBefore?: Record<string, number>;
+  /** Leave used before the system had it, and extra (carried forward) days, by type code, for this leave year. */
+  leaveOpening?: Record<string, LeaveOpeningDays>;
   adjustment?: { additions: number; deductions: number; note?: string | null } | null;
   /** "YYYY-MM-DD", today in India. Days after it are still to come. */
   today: string;
@@ -70,6 +77,8 @@ export type SalaryDay = {
   outTime: string | null;
   workedMinutes: number;
   late: boolean;
+  /** Left before the office end, when the rules count that. Missing on months finalised before the rule existed. */
+  early?: boolean;
   overtimeMinutes: number;
   /** Paid share of the day: 0, 0.5 or 1. */
   paid: number;
@@ -106,7 +115,9 @@ export type SalaryLine = {
     /** Working days after today not marked yet (current month only). */
     upcoming: number;
     late: number;
-    /** Days of pay lost to late arrivals. */
+    /** Days left early, when the rules count them. Missing on months finalised before the rule existed. */
+    early?: number;
+    /** Days of pay lost to late arrivals (and leaving early, when counted). */
     lateDeduction: number;
     /** Every day of lost pay: absent, unpaid leave, unpaid halves, late arrivals, unmarked days when they count as absent. */
     lop: number;
@@ -145,6 +156,16 @@ export function workedMinutes(inTime: string | null | undefined, outTime: string
   return b >= a ? b - a : b + 24 * 60 - a;
 }
 
+/**
+ * Minutes that count as worked: the time between in and out less the break. The break comes off only
+ * the part past a half day, so a half day without lunch keeps its hours.
+ */
+export function countedMinutes(inTime: string | null | undefined, outTime: string | null | undefined, rules: Pick<HrRules, "breakMinutes" | "halfDayHours">): number {
+  const span = workedMinutes(inTime, outTime);
+  const half = rules.halfDayHours * 60;
+  return span <= half ? span : Math.max(half, span - (rules.breakMinutes || 0));
+}
+
 /** "7h 05m" for 425 minutes; "" for 0. */
 export function formatMinutes(minutes: number): string {
   if (!minutes) return "";
@@ -153,16 +174,40 @@ export function formatMinutes(minutes: number): string {
   return h ? `${h}h ${pad(m)}m` : `${m}m`;
 }
 
-/** An arrival after the start time plus the grace minutes. */
-export function isLate(inTime: string | null | undefined, rules: Pick<HrRules, "workStart" | "graceMinutes">): boolean {
+/** The in time in minutes from the midnight the shift started on: on a night shift, 00:30 is 24:30. */
+function arrival(inTime: string | null | undefined, rules: Pick<HrRules, "workStart" | "workEnd">): number | null {
   const t = toMinutes(inTime);
+  const start = toMinutes(rules.workStart);
+  const end = toMinutes(rules.workEnd);
+  if (t === null || start === null) return null;
+  return end !== null && end < start && t < end ? t + 24 * 60 : t;
+}
+
+/** An arrival after the start time plus the grace minutes. */
+export function isLate(inTime: string | null | undefined, rules: Pick<HrRules, "workStart" | "workEnd" | "graceMinutes">): boolean {
+  const t = arrival(inTime, rules);
   const start = toMinutes(rules.workStart);
   return t !== null && start !== null && t > start + (rules.graceMinutes || 0);
 }
 
+/** Left more than the grace minutes before the office end. Always false unless the rules count leaving early. */
+export function isEarly(inTime: string | null | undefined, outTime: string | null | undefined, rules: Pick<HrRules, "workStart" | "workEnd" | "graceMinutes" | "countEarlyLeaving">): boolean {
+  const from = arrival(inTime, rules);
+  const start = toMinutes(rules.workStart);
+  const end = toMinutes(rules.workEnd);
+  if (!rules.countEarlyLeaving || from === null || start === null || end === null || toMinutes(outTime) === null) return false;
+  return from + workedMinutes(inTime, outTime) < (end < start ? end + 24 * 60 : end) - (rules.graceMinutes || 0);
+}
+
+/** Both times are there and add up to less than a half day. */
+export function isShort(inTime: string | null | undefined, outTime: string | null | undefined, rules: Pick<HrRules, "halfDayHours" | "breakMinutes">): boolean {
+  if (toMinutes(inTime) === null || toMinutes(outTime) === null) return false;
+  return countedMinutes(inTime, outTime, rules) < rules.halfDayHours * 60;
+}
+
 /** The status the times suggest: present for a full day's hours, half day for half, null otherwise. */
-export function suggestStatus(inTime: string | null | undefined, outTime: string | null | undefined, rules: Pick<HrRules, "fullDayHours" | "halfDayHours">): "present" | "half_day" | null {
-  const worked = workedMinutes(inTime, outTime);
+export function suggestStatus(inTime: string | null | undefined, outTime: string | null | undefined, rules: Pick<HrRules, "fullDayHours" | "halfDayHours" | "breakMinutes">): "present" | "half_day" | null {
+  const worked = countedMinutes(inTime, outTime, rules);
   if (!worked) return null;
   if (worked >= rules.fullDayHours * 60) return "present";
   if (worked >= rules.halfDayHours * 60) return "half_day";
@@ -221,6 +266,30 @@ export function leaveTypeOf(rules: Pick<HrRules, "leaveTypes">, code: string | n
   return rules.leaveTypes.find((t) => t.code === code.toUpperCase()) ?? null;
 }
 
+/**
+ * Days of a leave type one person may take as paid in the leave year that starts in `yearStart`
+ * ("YYYY-MM"); null means no limit. With `prorate`, someone who joined during the year gets the
+ * share of the months from the join month on, to the nearest half day. `extra` is added on top.
+ */
+export function leaveAllowance(type: Pick<LeaveType, "yearlyQuota" | "prorate">, joinDate: string | null, yearStart: string, extra = 0): number | null {
+  if (type.yearlyQuota === null) return null;
+  let quota = type.yearlyQuota;
+  const joinMonth = joinDate?.slice(0, 7);
+  if (type.prorate && joinMonth && joinMonth > yearStart) {
+    const [y, m] = yearStart.split("-").map(Number);
+    const [jy, jm] = joinMonth.split("-").map(Number);
+    const months = Math.max(0, 12 - ((jy - y) * 12 + jm - m));
+    quota = Math.round(((quota * months) / 12) * 2) / 2;
+  }
+  return quota + extra;
+}
+
+/** Leave days a mark uses: a leave day 1, a half day of leave 0.5. A half day on a weekly off or holiday uses none: the rest is the off day. */
+export function leaveUnits(mark: { status: string; leaveType?: string | null }, kind: DayKind): number {
+  if (mark.status === "leave") return 1;
+  return mark.status === "half_day" && mark.leaveType && kind === "working" ? 0.5 : 0;
+}
+
 /* The calculation. */
 
 export function calcSalary(input: CalcInput): SalaryLine {
@@ -229,6 +298,8 @@ export function calcSalary(input: CalcInput): SalaryLine {
   const holidays = new Map(input.holidays.filter((h) => h.date.startsWith(month)).map((h) => [h.date, h.name]));
   const marks = new Map(input.marks.filter((m) => m.date.startsWith(month)).map((m) => [m.date, m]));
   const used: Record<string, number> = { ...(input.leaveUsedBefore ?? {}) };
+  for (const [code, o] of Object.entries(input.leaveOpening ?? {})) used[code] = (used[code] ?? 0) + o.used;
+  const yearStart = leaveYearStart(month, rules.leaveYearStartMonth);
   const leaveRows = new Map<string, { code: string; name: string; days: number; paidDays: number }>();
   const warnings: string[] = [];
   /** Leave codes on marks that the rules do not know ("" for leave without a type), with their days. */
@@ -247,24 +318,30 @@ export function calcSalary(input: CalcInput): SalaryLine {
     const before = used[type.code] ?? 0;
     used[type.code] = before + units;
     if (!type.paid) return { paid: 0, unpaid: units, note: null };
-    if (type.yearlyQuota === null) {
+    const allowance = leaveAllowance(type, employee.joinDate, yearStart, input.leaveOpening?.[type.code]?.extra);
+    if (allowance === null) {
       row.paidDays += units;
       return { paid: units, unpaid: 0, note: null };
     }
-    const left = Math.max(0, type.yearlyQuota - before);
+    const left = Math.max(0, allowance - before);
     const paid = Math.min(units, left);
     row.paidDays += paid;
-    return { paid, unpaid: units - paid, note: paid < units ? `${type.name} beyond the yearly allowance of ${type.yearlyQuota} days` : null };
+    return { paid, unpaid: units - paid, note: paid < units ? `${type.name} beyond the yearly allowance of ${allowance} days` : null };
   };
 
   const d = {
     inMonth: dates.length, employed: 0, working: 0, weekOffs: 0, holidays: 0, present: 0, halfDays: 0, absent: 0,
-    leavePaid: 0, leaveUnpaid: 0, unmarked: 0, upcoming: 0, late: 0, lateDeduction: 0, lop: 0, payable: 0,
+    leavePaid: 0, leaveUnpaid: 0, unmarked: 0, upcoming: 0, late: 0, early: 0, lateDeduction: 0, lop: 0, payable: 0,
   };
   let employedWorking = 0;
   let unpaidTotal = 0;
   let paidTotal = 0;
   let unpaidWorking = 0;
+  let paidWorking = 0;
+  let workedOffDay = false;
+  let offDayLeave = 0;
+  let shortDays = 0;
+  let noOutTime = 0;
   let worked = 0;
   let overtime = 0;
   const breakdown: SalaryDay[] = [];
@@ -304,7 +381,7 @@ export function calcSalary(input: CalcInput): SalaryLine {
       }
     } else {
       day.status = mark.status;
-      day.workedMinutes = mark.status === "present" || mark.status === "half_day" ? workedMinutes(mark.inTime, mark.outTime) : 0;
+      day.workedMinutes = mark.status === "present" || mark.status === "half_day" ? countedMinutes(mark.inTime, mark.outTime, rules) : 0;
       worked += day.workedMinutes;
       switch (mark.status) {
         case "present":
@@ -314,7 +391,7 @@ export function calcSalary(input: CalcInput): SalaryLine {
         case "half_day": {
           d.halfDays++;
           day.paid = 0.5;
-          if (mark.leaveType) {
+          if (mark.leaveType && kind === "working") {
             const leave = takeLeave(mark.leaveType, 0.5);
             day.paid += leave.paid;
             day.unpaid = leave.unpaid;
@@ -327,11 +404,17 @@ export function calcSalary(input: CalcInput): SalaryLine {
           break;
         }
         case "absent":
-          d.absent++;
-          day.unpaid = 1;
+          if (kind === "working") {
+            d.absent++;
+            day.unpaid = 1;
+          } else {
+            day.paid = 1;
+            day.note = "Marked absent on a day off, which is paid";
+          }
           break;
         case "leave": {
           const leave = takeLeave(mark.leaveType, 1);
+          if (kind !== "working") offDayLeave++;
           day.paid = leave.paid;
           day.unpaid = leave.unpaid;
           day.note = leave.note;
@@ -349,6 +432,15 @@ export function calcSalary(input: CalcInput): SalaryLine {
         day.late = true;
         d.late++;
       }
+      if (mark.status === "present" && kind === "working") {
+        if (isEarly(mark.inTime, mark.outTime, rules)) {
+          day.early = true;
+          d.early++;
+        }
+        if (isShort(mark.inTime, mark.outTime, rules)) shortDays++;
+        if (mark.inTime && !mark.outTime && date < today) noOutTime++;
+      }
+      if (kind !== "working" && (mark.status === "present" || mark.status === "half_day")) workedOffDay = true;
       // Overtime: hours past a full day on a working day, every hour worked on a weekly off or holiday.
       if (mark.status === "present" || mark.status === "half_day") {
         day.overtimeMinutes = kind === "working" ? (mark.status === "present" ? Math.max(0, day.workedMinutes - rules.fullDayHours * 60) : 0) : day.workedMinutes;
@@ -357,10 +449,13 @@ export function calcSalary(input: CalcInput): SalaryLine {
     }
     unpaidTotal += day.unpaid;
     paidTotal += day.paid;
-    if (kind === "working") unpaidWorking += day.unpaid;
+    if (kind === "working") {
+      unpaidWorking += day.unpaid;
+      paidWorking += day.paid;
+    }
   }
 
-  d.lateDeduction = rules.lateMarksPerHalfDay > 0 ? Math.floor(d.late / rules.lateMarksPerHalfDay) * 0.5 : 0;
+  d.lateDeduction = rules.lateMarksPerHalfDay > 0 ? Math.floor((d.late + d.early) / rules.lateMarksPerHalfDay) * 0.5 : 0;
 
   // Payable days and the divisor, by the salary basis.
   let baseDays: number;
@@ -383,8 +478,13 @@ export function calcSalary(input: CalcInput): SalaryLine {
     d.lop = unpaidTotal + d.lateDeduction;
   }
   // Nothing paid (every employed day unpaid) earns nothing, also on fixed_30 in a short month.
-  if (paidTotal === 0) payable = 0;
+  // Weekly offs and holidays alone do not earn pay either, unless the person worked on one.
   payable = Math.min(baseDays, Math.max(0, payable));
+  if (payable > 0 && (paidTotal === 0 || (employedWorking > 0 && paidWorking === 0 && !workedOffDay))) {
+    d.lop += payable;
+    payable = 0;
+    if (paidTotal > 0) warnings.push("No working day was paid, so weekly offs and holidays are not paid either.");
+  }
   d.payable = payable;
 
   const perDay = baseDays > 0 ? monthly / baseDays : 0;
@@ -399,6 +499,10 @@ export function calcSalary(input: CalcInput): SalaryLine {
   if (!monthly) warnings.push("No monthly salary is set for this person on the Employees page.");
   if (baseDays === 0) warnings.push("This month has no working days under the rules, so no salary is worked out.");
   if (d.unmarked) warnings.push(`${d.unmarked} working ${d.unmarked === 1 ? "day was" : "days were"} not marked and ${rules.unmarkedDays === "unpaid" ? "counted as absent" : "counted as present"}.`);
+  const dayText = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+  if (shortDays) warnings.push(`${dayText(shortDays)} marked present with less than ${rules.halfDayHours} hours of work, paid in full.`);
+  if (noOutTime) warnings.push(`${dayText(noOutTime)} with an in time but no out time, so no hours are counted.`);
+  if (offDayLeave) warnings.push(`${dayText(offDayLeave)} of leave on a weekly off or holiday, counted as leave.`);
   for (const [code, days] of unknownLeave) {
     const count = `${days} ${days === 1 ? "day" : "days"}`;
     warnings.push(code ? `${count} of leave type ${code}, which is not in the attendance rules, ${days === 1 ? "is" : "are"} not paid.` : `${count} of leave without a type ${days === 1 ? "is" : "are"} not paid.`);

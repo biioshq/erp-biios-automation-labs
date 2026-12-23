@@ -5,10 +5,9 @@ import { connectDB } from "@/server/db";
 import { Expense, PayrollAdjustment, PayrollRun, User } from "@/server/models";
 import { fromDateInput } from "@/lib/dates";
 import { round2 } from "@/lib/format";
-import { DEFAULT_HR_RULES, type HrRules } from "../constants";
-import { hrRulesSchema } from "../schemas";
-import { employeesBetween, getHrRules, holidaysBetween, leaveUsedBefore, marksBetween, monthRange, todayIST } from "../server";
-import { addMonths, calcSalary, type CalcMark, type SalaryLine } from "./calc";
+import type { HrRules } from "../constants";
+import { employeesBetween, holidaysBetween, leaveOpenings, leaveUsedBefore, marksBetween, monthRange, rulesForMonth, todayIST } from "../server";
+import { addMonths, calcSalary, leaveYearStart, type CalcMark, type SalaryLine } from "./calc";
 import type { SalaryMonthData, SalaryRow, SalaryRunInfo, SalaryTotals } from "./types";
 
 /**
@@ -50,16 +49,17 @@ async function adjustmentsFor(month: string): Promise<Map<string, { additions: n
  */
 export async function computeSalaryLines(month: string, opts: { withSalary: boolean }): Promise<{ lines: SalaryLine[]; rules: HrRules }> {
   const { from, to } = monthRange(month);
-  const [{ rules }, employees, holidays] = await Promise.all([
-    getHrRules(),
+  const [rules, employees, holidays] = await Promise.all([
+    rulesForMonth(month),
     employeesBetween(from, to, { withSalary: opts.withSalary }),
     holidaysBetween(from, to),
   ]);
   if (!employees.length) return { lines: [], rules };
   const ids = employees.map((e) => e.id);
-  const [marks, used, adjustments] = await Promise.all([
+  const [marks, used, openings, adjustments] = await Promise.all([
     marksBetween(from, to, ids),
-    leaveUsedBefore(month, rules.leaveYearStartMonth, ids),
+    leaveUsedBefore(month, rules, employees),
+    leaveOpenings(leaveYearStart(month, rules.leaveYearStartMonth), ids),
     opts.withSalary ? adjustmentsFor(month) : Promise.resolve(new Map<string, { additions: number; deductions: number; note: string | null }>()),
   ]);
   const marksBy = new Map<string, CalcMark[]>();
@@ -77,6 +77,7 @@ export async function computeSalaryLines(month: string, opts: { withSalary: bool
       rules,
       holidays,
       leaveUsedBefore: used.get(employee.id),
+      leaveOpening: openings.get(employee.id),
       adjustment: adjustments.get(employee.id) ?? null,
       today,
     }),
@@ -130,13 +131,6 @@ async function userNames(ids: (Types.ObjectId | null | undefined)[]): Promise<Ma
   return new Map(rows.map((u) => [String(u._id), u.name || u.email || "Someone"]));
 }
 
-/** The rules a finalised month was worked out with, or null when they were not stored or do not validate. */
-function storedRules(raw: unknown): HrRules | null {
-  if (!raw || typeof raw !== "object") return null;
-  const parsed = hrRulesSchema.safeParse({ ...DEFAULT_HR_RULES, ...(raw as Partial<HrRules>) });
-  return parsed.success ? parsed.data : null;
-}
-
 /**
  * Everything the salary page and the export show for a month: the stored lines of a finalised
  * month, otherwise the lines worked out live. Amounts only with `withSalary`.
@@ -150,7 +144,7 @@ export async function getSalaryMonth(month: string, opts: { withSalary: boolean 
   let rules: HrRules;
   if (finalised) {
     lines = (run.lines ?? []) as SalaryLine[];
-    rules = storedRules(run.rules) ?? (await getHrRules()).rules;
+    rules = await rulesForMonth(month);
     if (!opts.withSalary) lines = lines.map(withoutAmounts);
   } else {
     ({ lines, rules } = await computeSalaryLines(month, opts));

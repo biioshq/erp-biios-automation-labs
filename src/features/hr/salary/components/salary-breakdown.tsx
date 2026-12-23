@@ -76,7 +76,7 @@ export function SalaryBreakdown({
     d.absent ? `${formatNumber(d.absent)} absent` : null,
     d.leaveUnpaid ? `${formatNumber(d.leaveUnpaid)} unpaid leave` : null,
     halfUnpaid ? `${formatNumber(halfUnpaid)} from half days` : null,
-    d.lateDeduction ? `${formatNumber(d.lateDeduction)} for ${formatNumber(d.late)} late arrivals` : null,
+    d.lateDeduction ? `${formatNumber(d.lateDeduction)} for ${formatNumber(d.late)} late arrivals${d.early ? ` and ${formatNumber(d.early)} early departures` : ""}` : null,
     d.unmarked && rules.unmarkedDays === "unpaid" ? `${formatNumber(d.unmarked)} not marked` : null,
   ].filter(Boolean);
 
@@ -145,6 +145,7 @@ export function SalaryBreakdown({
             <Fact label="Paid leave" value={formatNumber(d.leavePaid)} />
             <Fact label="Unpaid leave" value={formatNumber(d.leaveUnpaid)} tone={d.leaveUnpaid ? "danger" : undefined} />
             <Fact label="Late arrivals" value={formatNumber(d.late)} tone={d.late ? "warning" : undefined} />
+            {d.early ? <Fact label="Left early" value={formatNumber(d.early)} tone="warning" /> : null}
             <Fact label="Overtime" value={formatMinutes(row.overtimeMinutes) || "None"} />
             <Fact label="Not marked" value={formatNumber(d.unmarked)} tone={d.unmarked ? "warning" : undefined} />
             <Fact label="Still to come" value={formatNumber(d.upcoming)} />
@@ -215,7 +216,10 @@ export function SalaryBreakdown({
                         {formatMinutes(day.workedMinutes)}
                         {day.overtimeMinutes ? <span className="block text-xs text-muted-foreground">{formatMinutes(day.overtimeMinutes)} overtime</span> : null}
                       </TableCell>
-                      <TableCell>{day.late ? <StatusBadge tone="warning">Late</StatusBadge> : null}</TableCell>
+                      <TableCell>
+                        {day.late ? <StatusBadge tone="warning">Late</StatusBadge> : null}
+                        {day.early ? <StatusBadge tone="warning">Early</StatusBadge> : null}
+                      </TableCell>
                       <TableCell className={cn("tabular text-right", day.unpaid > 0 && "text-danger")}>
                         {day.status === "not_employed" ? "" : formatNumber(day.paid)}
                       </TableCell>

@@ -5,7 +5,7 @@ import { defineAction } from "@/server/action";
 import { can, type SessionUser } from "@/server/auth/session";
 import { AppError, isDuplicateKeyError } from "@/server/errors";
 import { PayrollAdjustment, PayrollRun } from "@/server/models";
-import { adjustmentSchema, monthSchema } from "../schemas";
+import { adjustmentSchema, monthSchema, reopenMonthSchema } from "../schemas";
 import { assertMonthsOpen, employeesBetween, monthOf, monthRange, todayIST } from "../server";
 import { computeSalaryLines, salaryTotals } from "./queries";
 import { monthLabel } from "./types";
@@ -64,7 +64,7 @@ export const finaliseMonth = defineAction(
     assertSeesSalaries(user);
     assertNotFuture(month);
     const alreadyFinalised = () => new AppError(`${monthLabel(month)} is already finalised.`, "conflict");
-    const existing = await PayrollRun.findOne({ month }, { status: 1 }).lean();
+    const existing = await PayrollRun.findOne({ month }).lean();
     if (existing?.status === "finalised") throw alreadyFinalised();
     const { lines, rules } = await computeSalaryLines(month, { withSalary: true });
     if (!lines.length) throw new AppError(`Nobody was employed in ${monthLabel(month)}, so there is nothing to finalise.`, "invalid");
@@ -81,6 +81,17 @@ export const finaliseMonth = defineAction(
           finalisedBy: new Types.ObjectId(user.id),
           finalisedAt: new Date(),
         },
+        // Finalised before and reopened: the lines this replaces are kept.
+        ...(existing?.finalisedAt
+          ? {
+              $push: {
+                history: {
+                  $each: [{ lines: existing.lines, rules: existing.rules, totals: existing.totals, finalisedBy: existing.finalisedBy, finalisedAt: existing.finalisedAt }],
+                  $slice: -20,
+                },
+              },
+            }
+          : {}),
       },
       { upsert: true, runValidators: true },
     ).catch((error: unknown) => {
@@ -91,14 +102,17 @@ export const finaliseMonth = defineAction(
   { permission: "hr.salary:approve", revalidate: REVALIDATE, message: "Month finalised" },
 );
 
-/** Unlocks a finalised month: its salary is worked out live again until it is finalised again. */
+/**
+ * Unlocks a finalised month: its salary is worked out live again until it is finalised again, with
+ * the rules it was finalised with unless `useCurrentRules` is asked for.
+ */
 export const reopenMonth = defineAction(
-  monthSchema,
-  async ({ month }, user) => {
+  reopenMonthSchema,
+  async ({ month, useCurrentRules }, user) => {
     assertSeesSalaries(user);
     const updated = await PayrollRun.findOneAndUpdate(
       { month, status: "finalised" },
-      { $set: { status: "reopened", reopenedBy: new Types.ObjectId(user.id), reopenedAt: new Date() } },
+      { $set: { status: "reopened", keepRules: !useCurrentRules, reopenedBy: new Types.ObjectId(user.id), reopenedAt: new Date() } },
       { runValidators: true },
     ).lean();
     if (!updated) throw new AppError(`${monthLabel(month)} is not finalised.`, "conflict");

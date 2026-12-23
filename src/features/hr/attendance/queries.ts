@@ -2,7 +2,7 @@ import "server-only";
 
 import { can, type SessionUser } from "@/server/auth/session";
 import { dayKind } from "../salary/calc";
-import { employedOn, employeesBetween, finalisedMonths, getHrRules, holidaysBetween, marksBetween, monthOf, todayIST } from "../server";
+import { employedOn, employeesBetween, finalisedMonths, holidaysBetween, marksBetween, monthOf, rulesForMonth, todayIST } from "../server";
 import type { DailyRow, DailySheet } from "./types";
 
 /**
@@ -12,8 +12,8 @@ import type { DailyRow, DailySheet } from "./types";
  */
 export async function getDailySheet(date: string, user: SessionUser): Promise<DailySheet> {
   const month = monthOf(date);
-  const [{ rules }, holidays, employees, marks, locked] = await Promise.all([
-    getHrRules(),
+  const [rules, holidays, employees, marks, locked] = await Promise.all([
+    rulesForMonth(month),
     holidaysBetween(date, date),
     employeesBetween(date, date, { withSalary: false }),
     marksBetween(date, date),

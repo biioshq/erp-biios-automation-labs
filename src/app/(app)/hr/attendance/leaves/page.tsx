@@ -65,7 +65,10 @@ export default async function LeavesPage({ searchParams }: { searchParams: Promi
 
   const totalDays = runs.reduce((sum, r) => sum + r.days, 0);
   const overAllowance = balances.rows.filter((r) =>
-    balances.types.some((t) => t.known && t.yearlyQuota !== null && (r.used[t.code] ?? 0) > t.yearlyQuota),
+    balances.types.some((t) => {
+      const allowance = t.known ? r.allowance[t.code] : null;
+      return typeof allowance === "number" && (r.used[t.code] ?? 0) > allowance;
+    }),
   ).length;
 
   return (
@@ -136,10 +139,10 @@ export default async function LeavesPage({ searchParams }: { searchParams: Promi
 
       <Section
         title={`Balances for ${yearLabel}`}
-        description="Days used of each leave type, against its yearly allowance. Paid leave past the allowance is not paid."
+        description="Days used of each leave type, against each person's yearly allowance, starting balances included. Paid leave past the allowance is not paid."
         contentClassName="p-0 sm:p-0"
       >
-        <LeaveBalancesTable balances={balances} filtered={Boolean(employeeId)} />
+        <LeaveBalancesTable balances={balances} filtered={Boolean(employeeId)} opening={can(user, "hr.settings:edit") ? { yearStart, yearLabel } : null} />
       </Section>
 
       {canCreate ? <LeaveSheet employees={pickerPeople} leaveTypes={rules.leaveTypes} today={today} canReplace={canReplace} /> : null}

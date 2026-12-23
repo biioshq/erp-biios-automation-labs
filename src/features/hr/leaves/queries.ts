@@ -5,8 +5,9 @@ import { Types } from "mongoose";
 import { connectDB } from "@/server/db";
 import { Employee } from "@/server/models";
 import type { HrRules } from "../constants";
-import { employedOn, employeesBetween, finalisedMonths, holidaysBetween, leaveOpenings, marksBetween, monthsBetween, rulesByMonth, monthOf, type HrEmployee } from "../server";
-import { dayKind, leaveAllowance, leaveTypeOf, leaveUnits, leaveYearStart } from "../salary/calc";
+import { employedOn, employeesBetween, finalisedMonths, getMonthStarts, holidaysBetween, leaveOpenings, marksBetween, monthsBetween, rulesByMonth, monthOf, type HrEmployee } from "../server";
+import { addMonths, dayKind, leaveAllowance, leaveTypeOf, leaveUnits, leaveYearStart } from "../salary/calc";
+import { salaryMonthOf } from "../salary/months";
 import type { LeaveBalances, LeaveBalanceType, LeaveRun } from "./types";
 
 /** Reads for the leaves page. Nothing here writes. */
@@ -16,6 +17,13 @@ type Mark = Awaited<ReturnType<typeof marksBetween>>[number];
 /** Every mark in a range, read once per request even when both the list and the balances need it. */
 const marksInRange = cache((from: string, to: string) => marksBetween(from, to));
 const employeesInRange = cache((from: string, to: string) => employeesBetween(from, to, { withSalary: false }));
+
+/** The rules each day counts by: those of the salary month it belongs to for the person. */
+async function rulesByDay(from: string, to: string) {
+  const [rulesOf, monthStarts] = await Promise.all([rulesByMonth(monthsBetween(`${addMonths(monthOf(from), -1)}-01`, to)), getMonthStarts()]);
+  const monthFor = (date: string, joinDate: string | null) => salaryMonthOf(date, joinDate, monthStarts);
+  return { monthFor, rulesOn: (date: string, joinDate: string | null) => rulesOf(monthFor(date, joinDate)) };
+}
 
 const isLeaveMark = (m: Pick<Mark, "status" | "leaveType">) => leaveUnits(m, "working") > 0;
 
@@ -49,14 +57,17 @@ export async function listLeaveRuns({
   rules: HrRules;
   employeeId?: string | null;
 }): Promise<LeaveRun[]> {
-  const [all, employees, holidayList, rulesOf] = await Promise.all([
+  const [all, employees, holidayList, { monthFor, rulesOn }] = await Promise.all([
     marksInRange(from, to),
     employeesInRange(from, to),
     holidaysBetween(from, to),
-    rulesByMonth(monthsBetween(from, to)),
+    rulesByDay(from, to),
   ]);
   const marks = employeeId ? all.filter((m) => m.employeeId === employeeId) : all;
   const holidays = new Map(holidayList.map((h) => [h.date, h.name]));
+
+  const byId = new Map(employees.map((e) => [e.id, e]));
+  const joined = (employee: string) => byId.get(employee)?.joinDate ?? null;
 
   // Days that carry any mark, per person: a marked day between two leave days ends a run.
   const markedDays = new Map<string, Set<string>>();
@@ -85,7 +96,7 @@ export async function listLeaveRuns({
   const onlyOffDaysBetween = (employee: string, a: string, b: string) => {
     const marked = markedDays.get(employee);
     for (let d = nextDay(a); d < b; d = nextDay(d)) {
-      if (marked?.has(d) || dayKind(d, rulesOf(monthOf(d)), holidays).kind === "working") return false;
+      if (marked?.has(d) || dayKind(d, rulesOn(d, joined(employee)), holidays).kind === "working") return false;
     }
     return true;
   };
@@ -109,10 +120,9 @@ export async function listLeaveRuns({
     }
   }
 
-  const byId = new Map(employees.map((e) => [e.id, e]));
   const missing = [...new Set(marks.map((m) => m.employeeId).filter((id) => !byId.has(id)))];
   const extraNames = await namesFor(missing);
-  const allMonths = [...new Set(groups.flatMap((g) => g.map((m) => monthOf(m.date))))];
+  const allMonths = [...new Set(groups.flatMap((g) => g.map((m) => monthFor(m.date, joined(m.employeeId)))))];
   const locked = await finalisedMonths(allMonths);
 
   const runs: LeaveRun[] = groups.map((group) => {
@@ -133,12 +143,12 @@ export async function listLeaveRuns({
       paid: type ? type.paid : null,
       from: firstMark.date,
       to: group[group.length - 1].date,
-      days: group.reduce((sum, m) => sum + leaveUnits(m, dayKind(m.date, rulesOf(monthOf(m.date)), holidays).kind), 0),
+      days: group.reduce((sum, m) => sum + leaveUnits(m, dayKind(m.date, rulesOn(m.date, joined(m.employeeId)), holidays).kind), 0),
       marks: group.length,
       halfDay: group.every((m) => m.status === "half_day"),
       reason: reasons.length ? reasons.join("; ") : null,
       batch: Boolean(firstMark.leaveBatch),
-      locked: group.some((m) => locked.has(monthOf(m.date))),
+      locked: group.some((m) => locked.has(monthFor(m.date, joined(m.employeeId)))),
     };
   });
 
@@ -163,12 +173,12 @@ export async function leaveBalances({
   employeeId?: string | null;
 }): Promise<LeaveBalances> {
   const yearStart = leaveYearStart(monthOf(from), rules.leaveYearStartMonth);
-  const [all, everyone, holidayList, openings, rulesOf] = await Promise.all([
+  const [all, everyone, holidayList, openings, { rulesOn }] = await Promise.all([
     marksInRange(from, to),
     employeesInRange(from, to),
     holidaysBetween(from, to),
     leaveOpenings(yearStart),
-    rulesByMonth(monthsBetween(from, to)),
+    rulesByDay(from, to),
   ]);
   const holidays = new Map(holidayList.map((h) => [h.date, h.name]));
   const employees: HrEmployee[] = employeeId ? everyone.filter((e) => e.id === employeeId) : everyone;
@@ -183,7 +193,7 @@ export async function leaveBalances({
     if (!code) continue;
     if (!leaveTypeOf(rules, code)) extraCodes.add(code);
     const row = used.get(m.employeeId) ?? {};
-    row[code] = (row[code] ?? 0) + leaveUnits(m, dayKind(m.date, rulesOf(monthOf(m.date)), holidays).kind);
+    row[code] = (row[code] ?? 0) + leaveUnits(m, dayKind(m.date, rulesOn(m.date, person.joinDate), holidays).kind);
     used.set(m.employeeId, row);
   }
 

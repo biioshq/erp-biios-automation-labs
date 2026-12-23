@@ -1,15 +1,17 @@
 /**
- * The monthly register's cells, codes and labels. Client-safe: the page, the legend and the
+ * The attendance sheet's cells, codes and labels. Client-safe: the page, the legend and the
  * export all read the grid built from these, so the screen and the downloaded file match.
  */
 import { attendanceStatusLabel, type AttendanceStatus, type LeaveType } from "../constants";
 import { leaveTypeOf, type CalcMark, type DayKind, type SalaryDay } from "../salary/calc";
+import type { MonthStart } from "../salary/months";
 
 /** How a cell is tinted (keys of ATTENDANCE_CELL, plus "blank" for a day still to come). */
 export type RegisterTone = AttendanceStatus | "unmarked" | "off" | "not_employed" | "blank";
 
 export type RegisterCell = {
   date: string;
+  kind: DayKind;
   /** "P", "HD", "A", the leave code ("CL"), "H", "WO", or "" (not marked, still to come, not employed). */
   code: string;
   tone: RegisterTone;
@@ -45,25 +47,52 @@ export type RegisterTotals = {
   workedMinutes: number;
 };
 
+/** One day of one person in words and times, for the day by day list of the download. */
+export type RegisterEntry = {
+  date: string;
+  /** "Working day", "Weekly off", "Holiday: Diwali" */
+  day: string;
+  /** "Present", "Not marked", "Still to come" */
+  status: string;
+  leaveType: string | null;
+  inTime: string | null;
+  outTime: string | null;
+  workedMinutes: number;
+  late: boolean;
+  notes: string | null;
+};
+
 export type RegisterRow = {
   id: string;
   name: string;
   code: string;
   designation: string | null;
+  joinDate: string | null;
+  exitDate: string | null;
+  /** The days of this row: the same for everyone, or each person's own month from their joining day. */
+  from: string;
+  to: string;
   cells: RegisterCell[];
+  /** Days the person was employed, oldest first. */
+  entries: RegisterEntry[];
   totals: RegisterTotals;
 };
 
 export type Register = {
-  month: string;
-  /** "November 2026" */
+  /** "YYYY-MM", or null for any two dates. */
+  month: string | null;
+  /** "joining_day": each row has its own days, and `days` is empty. */
+  start: MonthStart;
+  from: string;
+  to: string;
+  /** "November 2026", "10 Nov 2026 to 20 Dec 2026" */
   label: string;
   today: string;
   /** The month's salary is finalised, so its attendance cannot change. */
   locked: boolean;
   days: RegisterDay[];
-  /** Working days in the month under the rules. */
-  workingDays: number;
+  /** Working days under the rules; null when every row has its own days. */
+  workingDays: number | null;
   rows: RegisterRow[];
   leaveTypes: Pick<LeaveType, "code" | "name">[];
   holidays: { date: string; name: string }[];
@@ -80,6 +109,11 @@ export function monthLabel(month: string): string {
 /** "3 Nov" for "2026-11-03". */
 export function dayLabel(date: string): string {
   return `${Number(date.slice(8, 10))} ${MONTHS_SHORT[Number(date.slice(5, 7)) - 1] ?? ""}`;
+}
+
+/** "3 Nov 2026" for "2026-11-03". */
+export function longDayLabel(date: string): string {
+  return `${dayLabel(date)} ${date.slice(0, 4)}`;
 }
 
 export function weekdayName(weekday: number): string {
@@ -150,7 +184,7 @@ export function buildCell({
   rules: { leaveTypes: LeaveType[] };
 }): RegisterCell {
   const prefix = `${name}, ${dayLabel(day.date)}: `;
-  const base = { date: day.date, late: false, employed: true, marked: false };
+  const base = { date: day.date, kind: day.kind, late: false, employed: true, marked: false };
   const offText = day.kind === "holiday" ? `Holiday${day.holidayName ? `, ${day.holidayName}` : ""}` : "Weekly off";
 
   if (day.status === "not_employed") {
@@ -186,4 +220,21 @@ export function buildCell({
   }
   if (day.date <= today) return { ...base, code: "", tone: "unmarked", label: `${prefix}Not marked` };
   return { ...base, code: "", tone: "blank", label: `${prefix}Not marked yet` };
+}
+
+/** One day of the day by day list. */
+export function buildEntry(day: SalaryDay, mark: (CalcMark & { notes?: string | null }) | null): RegisterEntry {
+  const status =
+    day.status === "unmarked" ? "Not marked" : day.status === "upcoming" ? "Still to come" : day.status === "not_employed" ? "Not employed" : attendanceStatusLabel(day.status);
+  return {
+    date: day.date,
+    day: day.kind === "holiday" ? `Holiday${day.holidayName ? `: ${day.holidayName}` : ""}` : day.kind === "week_off" ? "Weekly off" : "Working day",
+    status,
+    leaveType: mark?.leaveType ?? null,
+    inTime: day.inTime,
+    outTime: day.outTime,
+    workedMinutes: day.workedMinutes,
+    late: day.late,
+    notes: mark?.notes ?? null,
+  };
 }

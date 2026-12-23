@@ -6,8 +6,9 @@ import { Attendance, Employee, HrHoliday, HrSettings, LeaveOpening, PayrollAdjus
 import { AppError } from "@/server/errors";
 import { fromDateInput, toDateInput } from "@/lib/dates";
 import { DEFAULT_HR_RULES, type HrRules } from "./constants";
-import { hrRulesSchema } from "./schemas";
-import { addMonths, dayKind, daysInMonth, leaveUnits, leaveYearStart, type CalcEmployee, type CalcHoliday, type CalcMark, type LeaveOpeningDays } from "./salary/calc";
+import { hrRulesSchema, monthStartSchema } from "./schemas";
+import { addMonths, dayKind, daysInMonth, leaveUnits, leaveYearStart, type CalcEmployee, type CalcHoliday, type CalcMark, type LeaveOpeningDays, type SalaryPeriod } from "./salary/calc";
+import { countsIn, employedDays, lastDayOf, salaryMonthOf, salaryPeriod, shiftDate, type MonthStartChange } from "./salary/months";
 
 /**
  * Shared server reads and checks for HR. Every HR page and action goes through these, so the
@@ -46,17 +47,32 @@ export function monthRange(month: string): { from: string; to: string } {
 }
 
 /** The attendance rules: the saved ones, or the defaults when none were saved. Never writes. */
-export async function getHrRules(): Promise<{ rules: HrRules; saved: boolean; updatedAt: string | null }> {
+export async function getHrRules(): Promise<{ rules: HrRules; saved: boolean; updatedAt: string | null; monthStarts: MonthStartChange[] }> {
   await connectDB();
   await ensureHrIndexes();
   const doc = await HrSettings.findOne({ key: "default" }).lean();
-  if (!doc) return { rules: DEFAULT_HR_RULES, saved: false, updatedAt: null };
+  if (!doc) return { rules: DEFAULT_HR_RULES, saved: false, updatedAt: null, monthStarts: [] };
+  const monthStarts = readMonthStarts(doc.monthStarts);
+  // The month setting can be saved before the rules ever were.
+  const saved = Boolean(doc.rules);
   const parsed = hrRulesSchema.safeParse({ ...DEFAULT_HR_RULES, ...(doc.rules as Partial<HrRules>) });
   if (!parsed.success) {
     console.warn("[hr] saved attendance rules did not validate; using the defaults", parsed.error.issues[0]);
-    return { rules: DEFAULT_HR_RULES, saved: true, updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null };
+    return { rules: DEFAULT_HR_RULES, saved, updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null, monthStarts };
   }
-  return { rules: parsed.data, saved: true, updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null };
+  return { rules: parsed.data, saved, updatedAt: doc.updatedAt ? new Date(doc.updatedAt).toISOString() : null, monthStarts };
+}
+
+function readMonthStarts(raw: unknown): MonthStartChange[] {
+  const list = Array.isArray(raw) ? raw.map((c) => monthStartSchema.safeParse({ from: c?.from, start: c?.start })) : [];
+  return list.flatMap((p) => (p.success ? [p.data] : [])).sort((a, b) => a.from.localeCompare(b.from));
+}
+
+/** From which month on months start on the 1st or on each person's joining day. Empty: always the 1st. */
+export async function getMonthStarts(): Promise<MonthStartChange[]> {
+  await connectDB();
+  const doc = await HrSettings.findOne({ key: "default" }, { monthStarts: 1 }).lean();
+  return readMonthStarts(doc?.monthStarts);
 }
 
 /** The rules stored with a finalised month, or null when they were not stored or do not validate. */
@@ -129,9 +145,9 @@ export type HrEmployee = CalcEmployee & {
  * Employees who were employed on at least one day from `from` to `to`: joined on or before `to`
  * (or no join date), and not gone before `from` (no exit date, or an exit date on or after `from`).
  * Someone marked "exited" without an exit date has no days to mark and is left out.
- * `monthlySalary` is the one in force in the month of `to`, and 0 unless `withSalary` (callers pass it only with the salaries data permission).
+ * `monthlySalary` is the one in force in `month` (the month of `to` when left out), and 0 unless `withSalary` (callers pass it only with the salaries data permission).
  */
-export async function employeesBetween(from: string, to: string, opts: { withSalary: boolean }): Promise<HrEmployee[]> {
+export async function employeesBetween(from: string, to: string, opts: { withSalary: boolean; month?: string }): Promise<HrEmployee[]> {
   await connectDB();
   const start = fromDateInput(from);
   const end = fromDateInput(to);
@@ -156,7 +172,7 @@ export async function employeesBetween(from: string, to: string, opts: { withSal
     employmentType: e.employmentType ?? "full_time",
     joinDate: e.joinDate ? toDateInput(e.joinDate) : null,
     exitDate: e.exitDate ? toDateInput(e.exitDate) : null,
-    monthlySalary: opts.withSalary ? salaryIn(monthOf(to), e) : 0,
+    monthlySalary: opts.withSalary ? salaryIn(opts.month ?? monthOf(to), e) : 0,
   }));
 }
 
@@ -192,24 +208,37 @@ export async function marksBetween(
   }));
 }
 
+/** The people employed on at least one day of a salary month, each with the days it covers for them. */
+export async function salaryMonthPeople(month: string, opts: { withSalary: boolean }): Promise<{ people: (HrEmployee & { period: SalaryPeriod })[]; monthStarts: MonthStartChange[] }> {
+  const monthStarts = await getMonthStarts();
+  // A month from a joining day ends in the next calendar month.
+  const employees = await employeesBetween(`${month}-01`, lastDayOf(monthStarts.length ? addMonths(month, 1) : month), { ...opts, month });
+  const people = employees
+    .map((e) => ({ ...e, period: salaryPeriod(month, e.joinDate, monthStarts) }))
+    .filter((e) => (!e.joinDate || e.joinDate <= e.period.to) && (!e.exitDate || e.exitDate >= e.period.from));
+  return { people, monthStarts };
+}
+
 /**
- * Leave days of each type each employee used from the start of the leave year up to (not
- * including) `month`, counted as calcSalary counts them, each day by its own month's rules, and only
- * on days they were employed.
+ * Leave days of each type each person used from the start of the leave year up to (not including)
+ * `from`, their month's first day. Counted as calcSalary counts them, each day by the rules of the
+ * salary month it belongs to, and only on days they were employed.
  */
-export async function leaveUsedBefore(month: string, rules: HrRules, employees: Pick<HrEmployee, "id" | "joinDate" | "exitDate">[]): Promise<Map<string, Record<string, number>>> {
-  const first = leaveYearStart(month, rules.leaveYearStartMonth);
+export async function leaveUsedBefore(rules: HrRules, people: (Pick<HrEmployee, "id" | "joinDate" | "exitDate"> & { from: string })[], monthStarts: MonthStartChange[]): Promise<Map<string, Record<string, number>>> {
   const out = new Map<string, Record<string, number>>();
-  if (first >= month || !employees.length) return out;
-  const from = `${first}-01`;
-  const { to } = monthRange(addMonths(month, -1));
-  const [rows, holidayList, rulesOf] = await Promise.all([marksBetween(from, to, employees.map((e) => e.id)), holidaysBetween(from, to), rulesByMonth(monthsBetween(from, to))]);
+  const byId = new Map(
+    people.map((p) => [p.id, { ...p, since: `${leaveYearStart(monthOf(p.from), rules.leaveYearStartMonth)}-01` }] as const).filter(([, p]) => p.since < p.from),
+  );
+  if (!byId.size) return out;
+  const all = [...byId.values()];
+  const from = all.map((p) => p.since).sort()[0];
+  const to = shiftDate(all.map((p) => p.from).sort().at(-1)!, -1);
+  const [rows, holidayList, rulesOf] = await Promise.all([marksBetween(from, to, [...byId.keys()]), holidaysBetween(from, to), rulesByMonth(monthsBetween(`${addMonths(monthOf(from), -1)}-01`, to))]);
   const holidays = new Map(holidayList.map((h) => [h.date, h.name]));
-  const byId = new Map(employees.map((e) => [e.id, e]));
   for (const r of rows) {
     const person = byId.get(r.employeeId);
-    if (!r.leaveType || !person || !employedOn(person, r.date)) continue;
-    const units = leaveUnits(r, dayKind(r.date, rulesOf(monthOf(r.date)), holidays).kind);
+    if (!r.leaveType || !person || r.date < person.since || r.date >= person.from || !employedOn(person, r.date)) continue;
+    const units = leaveUnits(r, dayKind(r.date, rulesOf(salaryMonthOf(r.date, person.joinDate, monthStarts)), holidays).kind);
     if (!units) continue;
     const used = out.get(r.employeeId) ?? {};
     used[r.leaveType] = (used[r.leaveType] ?? 0) + units;
@@ -240,31 +269,49 @@ export async function finalisedMonths(months: string[]): Promise<Set<string>> {
 }
 
 /** Refuses a change to attendance, leave or adjustments in a finalised month. */
-export async function assertMonthsOpen(months: string[]) {
+export async function assertMonthsOpen(months: string[], note = "") {
   const locked = [...(await finalisedMonths(months))].sort();
   if (locked.length) {
     throw new AppError(
-      `The salary for ${monthNames(locked)} is finalised, so its attendance is locked. Reopen the month on the Salary tab to change it.`,
+      `The salary for ${monthNames(locked)} is finalised, so its attendance is locked.${note} Reopen the month on the Salary tab to change it.`,
       "conflict",
     );
   }
+}
+
+/** One day of one person: which salary month it belongs to depends on their joining date. */
+export type PersonDay = { date: string; joinDate: string | null };
+
+/** Refuses a change on days that belong to a finalised salary month of the person. */
+export async function assertDaysOpen(days: PersonDay[]) {
+  const monthStarts = await getMonthStarts();
+  const months = days.map((d) => salaryMonthOf(d.date, d.joinDate, monthStarts));
+  const earlier = days.some((d, i) => months[i] !== monthOf(d.date));
+  await assertMonthsOpen(months, earlier ? " Months run from the joining day, so the first days of a month belong to the one before." : "");
+}
+
+/** Everyone employed on a day, as days whose salary months a holiday there touches. */
+export async function everyonesDay(date: string): Promise<PersonDay[]> {
+  const people = await employeesBetween(date, date, { withSalary: false });
+  return people.length ? people.map((p) => ({ date, joinDate: p.joinDate })) : [{ date, joinDate: null }];
 }
 
 const monthNames = (months: string[]) =>
   months.map((m) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })).join(" and ");
 
 /**
- * Refuses a change to leave in these months while a later month of the same leave year is finalised:
- * its salary was worked out from the leave used before it, so the yearly allowance would be paid twice
- * or not at all. Call it only when the leave days change; other marks do not affect later months.
+ * Refuses a change to leave on these days while a later salary month that reaches into the same leave
+ * year is finalised: its salary was worked out from the leave used before it, so the yearly allowance
+ * would be paid twice or not at all. Call it only when the leave days change; other marks do not
+ * affect later months.
  */
-export async function assertLaterLeaveOpen(months: string[]) {
-  if (!months.length) return;
-  const { rules } = await getHrRules();
+export async function assertLaterLeaveOpen(days: PersonDay[]) {
+  if (!days.length) return;
+  const { rules, monthStarts } = await getHrRules();
   const later = new Set<string>();
-  for (const m of new Set(months)) {
-    const end = addMonths(leaveYearStart(m, rules.leaveYearStartMonth), 11);
-    for (let n = addMonths(m, 1); n <= end; n = addMonths(n, 1)) later.add(n);
+  for (const { date, joinDate } of days) {
+    const end = salaryMonthOf(lastDayOf(addMonths(leaveYearStart(monthOf(date), rules.leaveYearStartMonth), 11)), joinDate, monthStarts);
+    for (let n = addMonths(salaryMonthOf(date, joinDate, monthStarts), 1); n <= end; n = addMonths(n, 1)) later.add(n);
   }
   const locked = [...(await finalisedMonths([...later]))].sort();
   if (locked.length) {
@@ -273,4 +320,58 @@ export async function assertLaterLeaveOpen(months: string[]) {
       "conflict",
     );
   }
+}
+
+/** The days a person works here. Null: no date on that side. */
+export type Employment = { joinDate: string | null; exitDate: string | null };
+
+/**
+ * The finalised months whose paid days change for a person with these new dates. Counted from the first
+ * month the salary month was switched on: before it every month runs from the 1st and keeps its lines.
+ */
+export async function finalisedMonthsMoved(before: Employment | null, after: Employment): Promise<string[]> {
+  const monthStarts = await getMonthStarts();
+  if (!monthStarts.length) return [];
+  const runs = await PayrollRun.find({ status: "finalised", month: { $gte: monthStarts[0].from } }, { month: 1 }).sort({ month: 1 }).lean();
+  const days = (month: string, e: Employment | null) => {
+    const d = e && employedDays(month, e, monthStarts);
+    return d ? `${d.from} ${d.to}` : "";
+  };
+  return runs.map((r) => r.month).filter((m) => days(m, before) !== days(m, after));
+}
+
+/** Tells HR which finalised months do not hold all of a person's days, for a save that goes through. */
+export const reopenNotice = (months: string[]) =>
+  months.length ? `The salary for ${monthNames(months)} was finalised without some of their days. Reopen ${months.length === 1 ? "that month" : "those months"} on the Salary tab to include them.` : null;
+
+/**
+ * Refuses a new joining or exit date that changes the paid days of a finalised month: its lines would no
+ * longer match, and the open months would pay some days twice or not at all. Bringing someone back who
+ * had left is never refused; it returns a notice that names the months to reopen instead.
+ */
+export async function assertEmploymentMayChange(before: Employment | null, after: Employment): Promise<string | null> {
+  const moved = await finalisedMonthsMoved(before, after);
+  if (!moved.length) return null;
+  const joining = before?.joinDate !== after.joinDate;
+  // Unmarked days can count as paid, so months they were away must not simply be reopened.
+  if (!before || (!joining && before.exitDate && !after.exitDate)) {
+    return `The salary for ${monthNames(moved)} is finalised without them. Reopen ${moved.length === 1 ? "it" : "one of those months"} on the Salary tab only if they worked here then.`;
+  }
+  const which = joining ? "joining" : "exit";
+  throw new AppError(
+    `The salary for ${monthNames(moved)} is finalised, and this ${which} date changes the days it pays for this person. Reopen ${moved.length === 1 ? "that month" : "those months"} on the Salary tab first, then change the ${which} date.`,
+    "conflict",
+    { [joining ? "joinDate" : "exitDate"]: ["Used by a finalised salary"] },
+  );
+}
+
+/** Refuses a holiday added or deleted on a day that counts in a finalised month for anyone. */
+export async function assertHolidayMayChange(date: string) {
+  const month = monthOf(date);
+  const touched: string[] = [];
+  for (const m of await finalisedMonths([addMonths(month, -1), month])) {
+    const { people, monthStarts } = await salaryMonthPeople(m, { withSalary: false });
+    if (people.length ? people.some((p) => countsIn(date, m, p, monthStarts)) : m === month) touched.push(m);
+  }
+  await assertMonthsOpen(touched, touched.some((m) => m !== month) ? " Months run from the joining day, so this day counts in the month before for some people." : "");
 }

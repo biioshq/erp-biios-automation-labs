@@ -4,11 +4,14 @@ import { Types } from "mongoose";
 import { defineAction } from "@/server/action";
 import { can } from "@/server/auth/session";
 import { AppError, isDuplicateKeyError, notFound } from "@/server/errors";
-import { Attendance, Employee, HrHoliday, HrSettings } from "@/server/models";
+import { Attendance, Employee, HrHoliday, HrSettings, PayrollRun } from "@/server/models";
 import { fromDateInput, toDateInput } from "@/lib/dates";
 import { formatDate, formatNumber } from "@/lib/format";
-import { holidayIdSchema, holidaySchema, hrRulesSchema } from "../schemas";
-import { assertLaterLeaveOpen, assertMonthsOpen, ensureHrIndexes, monthOf } from "../server";
+import { holidayIdSchema, holidaySchema, hrRulesSchema, monthStartSchema } from "../schemas";
+import { assertHolidayMayChange, assertLaterLeaveOpen, ensureHrIndexes, everyonesDay, getMonthStarts, monthOf, todayIST, type PersonDay } from "../server";
+import { addMonths } from "../salary/calc";
+import { monthStartIn, type MonthStartChange } from "../salary/months";
+import { monthLabel } from "../salary/types";
 import { leaveCodeUsage } from "./queries";
 
 const REVALIDATE: [string, "layout"][] = [["/hr", "layout"], ["/settings/attendance", "layout"]];
@@ -47,6 +50,41 @@ export const saveHrRules = defineAction(
 );
 
 /**
+ * Sets how salary months start (the 1st, or each person's joining day) from a chosen month on. Earlier
+ * months keep how they start. Refused while a finalised month would cover other days than it was paid for.
+ */
+export const saveMonthStart = defineAction(
+  monthStartSchema,
+  async ({ from, start }, user) => {
+    await ensureHrIndexes();
+    if (from > addMonths(monthOf(todayIST()), 12)) throw new AppError("Pick a month within the next year.", "invalid", { from: ["Within the next year"] });
+    const current = await getMonthStarts();
+    const before = current.filter((c) => c.from < from);
+    const next: MonthStartChange[] = monthStartIn(from, before) === start ? before : [...before, { from, start }];
+    const finalised = await PayrollRun.find({ status: "finalised" }, { month: 1 }).lean();
+    // A month's days depend on how it starts and on how the month before it ends.
+    const moved = finalised
+      .map((r) => r.month)
+      .filter((m) => [m, addMonths(m, -1)].some((x) => monthStartIn(x, current) !== monthStartIn(x, next)))
+      .sort();
+    if (moved.length) {
+      throw new AppError(
+        `The salary for ${moved.map(monthLabel).join(", ")} is finalised, and this would change the days it covers. Pick a month after ${monthLabel(moved.at(-1)!)}, or reopen ${moved.length === 1 ? "that month" : "those months"} on the Salary tab first.`,
+        "conflict",
+        { from: ["Touches a finalised month"] },
+      );
+    }
+    await HrSettings.findOneAndUpdate(
+      { key: "default" },
+      { $set: { monthStarts: next, updatedBy: new Types.ObjectId(user.id) }, $setOnInsert: { key: "default" } },
+      { upsert: true },
+    );
+    return { saved: true };
+  },
+  { permission: "hr.settings:edit", revalidate: REVALIDATE, message: "Salary month saved" },
+);
+
+/**
  * Adds a company holiday. One holiday per day. Leave already recorded on that day would still use the
  * person's allowance, so the save stops and asks whether to remove it (`recordedLeave`).
  */
@@ -58,7 +96,8 @@ export const addHoliday = defineAction(
     if (year < 2000 || year > 2100) {
       throw new AppError("Pick a date from 2000 to 2100.", "invalid", { date: ["Pick a date from 2000 to 2100"] });
     }
-    await assertMonthsOpen([monthOf(date)]);
+    await assertHolidayMayChange(date);
+    const touched = await everyonesDay(date);
     const day = fromDateInput(date);
     const taken = () =>
       new AppError(`${formatDate(day)} is already a holiday. Delete it first if you want to change it.`, "conflict", {
@@ -70,7 +109,7 @@ export const addHoliday = defineAction(
         date: ["Already a holiday"],
       });
     }
-    await assertHalfDayLeaveMayChange(day, date);
+    await assertHalfDayLeaveMayChange(day, touched);
     const onLeave = await Attendance.find({ date: day, status: "leave" }, { employee: 1 }).lean();
     if (onLeave.length && !recordedLeave) {
       const people = await Employee.find({ _id: { $in: onLeave.map((m) => m.employee) } }, { name: 1 }).sort({ name: 1 }).lean();
@@ -83,7 +122,7 @@ export const addHoliday = defineAction(
     const removeLeave = onLeave.length > 0 && recordedLeave === "remove";
     if (removeLeave) {
       if (!can(user, "hr.leaves:delete")) throw new AppError("Your role cannot delete leave. Keep the leave, or ask someone who can.", "forbidden");
-      await assertLaterLeaveOpen([monthOf(date)]);
+      await assertLaterLeaveOpen(touched);
     }
     try {
       const created = await HrHoliday.create({ date: day, name, createdBy: new Types.ObjectId(user.id) });
@@ -98,8 +137,8 @@ export const addHoliday = defineAction(
 );
 
 /** A half day of leave uses no leave on a holiday, so a holiday added or deleted there changes what later months had left. */
-async function assertHalfDayLeaveMayChange(day: Date, date: string) {
-  if (await Attendance.exists({ date: day, status: "half_day", leaveType: { $type: "string", $ne: "" } })) await assertLaterLeaveOpen([monthOf(date)]);
+async function assertHalfDayLeaveMayChange(day: Date, touched: PersonDay[]) {
+  if (await Attendance.exists({ date: day, status: "half_day", leaveType: { $type: "string", $ne: "" } })) await assertLaterLeaveOpen(touched);
 }
 
 /** Deletes a holiday. The day becomes a working day again (or a weekly off, by the rules). */
@@ -108,8 +147,9 @@ export const deleteHoliday = defineAction(
   async ({ id }) => {
     const holiday = await HrHoliday.findById(id, { date: 1 }).lean();
     if (!holiday) throw notFound("The holiday");
-    await assertMonthsOpen([monthOf(toDateInput(holiday.date))]);
-    await assertHalfDayLeaveMayChange(holiday.date, toDateInput(holiday.date));
+    await assertHolidayMayChange(toDateInput(holiday.date));
+    const touched = await everyonesDay(toDateInput(holiday.date));
+    await assertHalfDayLeaveMayChange(holiday.date, touched);
     await HrHoliday.deleteOne({ _id: holiday._id });
     return { id };
   },

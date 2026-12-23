@@ -40,12 +40,21 @@ export type SalaryMonthData = {
   totals: SalaryTotals;
   /** True when the lines are the stored ones of a finalised month. */
   finalised: boolean;
+  /** The last day the month covers for anyone: past the calendar month when months run from the joining day. */
+  lastDay: string;
   run: SalaryRunInfo | null;
   /** True when amounts were loaded (the person holds "data.salaries"). */
   withSalary: boolean;
   /** Sum of `booked`, or null without amounts. */
   bookedTotal: number | null;
 };
+
+const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "12 Jan" for "2027-01-12". */
+export function shortDay(date: string): string {
+  return `${Number(date.slice(8, 10))} ${MONTHS_SHORT[Number(date.slice(5, 7)) - 1] ?? ""}`;
+}
 
 /** "2026-11" → "November 2026". */
 export function monthLabel(month: string): string {

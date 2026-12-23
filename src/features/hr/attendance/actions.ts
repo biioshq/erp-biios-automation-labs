@@ -10,7 +10,8 @@ import { formatDate } from "@/lib/format";
 import { TIMED_STATUSES, attendanceStatusLabel } from "../constants";
 import { clearDaySchema, markDaySchema } from "../schemas";
 import { dayKind, leaveTypeOf, leaveUnits } from "../salary/calc";
-import { assertLaterLeaveOpen, assertMonthsOpen, employedOn, holidaysBetween, monthOf, rulesForMonth, todayIST } from "../server";
+import { assertDaysOpen, assertLaterLeaveOpen, employedOn, getMonthStarts, holidaysBetween, rulesByMonth, todayIST } from "../server";
+import { salaryMonthOf } from "../salary/months";
 import { allowedAhead } from "./types";
 
 const REVALIDATE: [string, "layout"][] = [["/hr", "layout"]];
@@ -40,8 +41,6 @@ export const markDay = defineAction(
   async ({ date, entries }, user) => {
     const ids = entries.map((e) => e.employeeId);
     if (new Set(ids).size !== ids.length) throw new AppError("The same person is in the list twice. Reload the page and try again.");
-
-    await assertMonthsOpen([monthOf(date)]);
 
     const today = todayIST();
     const future = date > today;
@@ -73,6 +72,9 @@ export const markDay = defineAction(
       throw new AppError(`${names} ${notEmployed.length === 1 ? "was" : "were"} not employed on ${formatDate(fromDateInput(date))}, so attendance cannot be marked for that day.`);
     }
 
+    const joined = new Map(people.map((p) => [String(p._id), p.joinDate ? toDateInput(p.joinDate) : null]));
+    await assertDaysOpen(ids.map((id) => ({ date, joinDate: joined.get(id) ?? null })));
+
     // New marks need create; changes to saved marks need edit.
     const day = fromDateInput(date);
     const existing = await Attendance.find({ employee: { $in: objectIds }, date: day }, { employee: 1, status: 1, leaveType: 1, leaveBatch: 1, updatedAt: 1 }).lean();
@@ -90,12 +92,17 @@ export const markDay = defineAction(
     }
 
     // Leave types must be in the attendance rules.
-    const [rules, holidays] = await Promise.all([rulesForMonth(monthOf(date)), holidaysBetween(date, date)]);
-    const { kind } = dayKind(date, rules, new Map(holidays.map((h) => [h.date, h.name])));
-    const absentOnOffDay = kind === "working" ? [] : entries.filter((e) => e.status === "absent" && saved.get(e.employeeId)?.status !== "absent");
+    // Each person's day by the rules of the salary month it belongs to.
+    const monthStarts = await getMonthStarts();
+    const monthBy = new Map(ids.map((id) => [id, salaryMonthOf(date, joined.get(id) ?? null, monthStarts)]));
+    const [rulesOf, holidays] = await Promise.all([rulesByMonth([...monthBy.values()]), holidaysBetween(date, date)]);
+    const holidayOn = new Map(holidays.map((h) => [h.date, h.name]));
+    const rulesFor = (id: string) => rulesOf(monthBy.get(id)!);
+    const kindFor = (id: string) => dayKind(date, rulesFor(id), holidayOn).kind;
+    const absentOnOffDay = entries.filter((e) => e.status === "absent" && saved.get(e.employeeId)?.status !== "absent" && kindFor(e.employeeId) !== "working");
     if (absentOnOffDay.length) {
       throw new AppError(
-        `${formatDate(fromDateInput(date))} is a ${kind === "holiday" ? "holiday" : "weekly off"}, so nobody can be marked absent on it (${nameList(absentOnOffDay.map((e) => byId.get(e.employeeId)!.name))}).`,
+        `${formatDate(fromDateInput(date))} is a ${kindFor(absentOnOffDay[0].employeeId) === "holiday" ? "holiday" : "weekly off"}, so nobody can be marked absent on it (${nameList(absentOnOffDay.map((e) => byId.get(e.employeeId)!.name))}).`,
         "invalid",
       );
     }
@@ -103,7 +110,7 @@ export const markDay = defineAction(
     const badLeave: string[] = [];
     entries.forEach((e, i) => {
       if (e.status === "leave" || (e.status === "half_day" && e.leaveType)) {
-        if (!leaveTypeOf(rules, e.leaveType)) {
+        if (!leaveTypeOf(rulesFor(e.employeeId), e.leaveType)) {
           badLeave.push(byId.get(e.employeeId)!.name);
           fieldErrors[`entries.${i}.leaveType`] = [e.leaveType ? `${e.leaveType} is not a leave type in the attendance rules` : "Pick the leave type"];
         }
@@ -114,12 +121,12 @@ export const markDay = defineAction(
     }
 
     // Leave that starts or stops counting changes what later months had left.
-    const units = (m: { status: string; leaveType?: string | null } | undefined) => (m ? leaveUnits(m, kind) : 0);
-    const leaveChanged = entries.some((e) => {
+    const leaveChanged = entries.filter((e) => {
       const before = saved.get(e.employeeId);
+      const units = (m: { status: string; leaveType?: string | null } | undefined) => (m ? leaveUnits(m, kindFor(e.employeeId)) : 0);
       return units(before) !== units(e) || (units(e) > 0 && (before?.leaveType ?? null) !== e.leaveType);
     });
-    if (leaveChanged) await assertLaterLeaveOpen([monthOf(date)]);
+    await assertLaterLeaveOpen(leaveChanged.map((e) => ({ date, joinDate: joined.get(e.employeeId) ?? null })));
 
     const userId = new Types.ObjectId(user.id);
     const ops = entries.map((e) => {
@@ -129,7 +136,8 @@ export const markDay = defineAction(
       // Half a day worked on a day off: the rest is the day off, so it takes no new leave. Leave already
       // stored on it stays (it uses no allowance there), so changing a note or a time does not erase it.
       const keepsLeave = before?.status === "half_day" && Boolean(before.leaveType) && before.leaveType === e.leaveType;
-      const leaveType = e.status === "leave" || (e.status === "half_day" && (kind === "working" || future || keepsLeave)) ? (leaveTypeOf(rules, e.leaveType)?.code ?? null) : null;
+      const takesLeave = e.status === "leave" || (e.status === "half_day" && (kindFor(e.employeeId) === "working" || future || keepsLeave));
+      const leaveType = takesLeave ? (leaveTypeOf(rulesFor(e.employeeId), e.leaveType)?.code ?? null) : null;
       const set: Record<string, unknown> = { status: e.status, updatedBy: userId };
       const unset: Record<string, ""> = {};
       if (leaveType) set.leaveType = leaveType;
@@ -163,7 +171,9 @@ export const markDay = defineAction(
 export const clearDay = defineAction(
   clearDaySchema,
   async ({ date, employeeIds, seen }) => {
-    await assertMonthsOpen([monthOf(date)]);
+    const people = await Employee.find({ _id: { $in: employeeIds.map((id) => new Types.ObjectId(id)) } }, { name: 1, joinDate: 1 }).lean();
+    const joined = new Map(people.map((p) => [String(p._id), p.joinDate ? toDateInput(p.joinDate) : null]));
+    await assertDaysOpen(employeeIds.map((id) => ({ date, joinDate: joined.get(id) ?? null })));
     const filter = { employee: { $in: [...new Set(employeeIds)].map((id) => new Types.ObjectId(id)) }, date: fromDateInput(date) };
     const marks = await Attendance.find(filter, { employee: 1, status: 1, leaveType: 1, updatedAt: 1 }).lean();
     const stale = marks.filter((m) => {
@@ -171,10 +181,11 @@ export const clearDay = defineAction(
       return at !== undefined && at !== (m.updatedAt?.toISOString() ?? null);
     });
     if (stale.length) {
-      const people = await Employee.find({ _id: { $in: stale.map((m) => m.employee) } }, { name: 1 }).lean();
-      throw changedSince(people.map((p) => p.name));
+      const changed = new Set(stale.map((m) => String(m.employee)));
+      throw changedSince(people.filter((p) => changed.has(String(p._id))).map((p) => p.name));
     }
-    if (marks.some((m) => leaveUnits(m, "working") > 0)) await assertLaterLeaveOpen([monthOf(date)]);
+    const onLeave = marks.filter((m) => leaveUnits(m, "working") > 0);
+    await assertLaterLeaveOpen(onLeave.map((m) => ({ date, joinDate: joined.get(String(m.employee)) ?? null })));
     const result = await Attendance.deleteMany(filter);
     return { cleared: result.deletedCount ?? 0 };
   },

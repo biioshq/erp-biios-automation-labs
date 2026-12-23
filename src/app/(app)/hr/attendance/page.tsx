@@ -10,7 +10,10 @@ import { can, requireUser } from "@/server/auth/session";
 import { dateInput } from "@/lib/zod";
 import { formatNumber } from "@/lib/format";
 import { isLate } from "@/features/hr/salary/calc";
-import { todayIST } from "@/features/hr/server";
+import { getMonthStarts, monthOf, todayIST } from "@/features/hr/server";
+import { monthStartIn } from "@/features/hr/salary/months";
+import { sheetPeople } from "@/features/hr/register/queries";
+import { SheetDownload } from "@/features/hr/register/components/sheet-download";
 import { PeriodNav } from "@/features/hr/components/period-nav";
 import { getDailySheet } from "@/features/hr/attendance/queries";
 import { DailySheetView } from "@/features/hr/attendance/components/daily-sheet";
@@ -49,7 +52,8 @@ export default async function DailyAttendancePage({ searchParams }: Props) {
   const today = todayIST();
   const parsed = dateInput.safeParse(first(sp.date));
   const date = parsed.success ? parsed.data : today;
-  const sheet = await getDailySheet(date, user);
+  const canExport = can(user, "hr.attendance:export");
+  const [sheet, everyone, monthStarts] = await Promise.all([getDailySheet(date, user), canExport ? sheetPeople() : Promise.resolve([]), getMonthStarts()]);
 
   // The day's numbers, from saved marks only.
   const counts = { present: 0, halfDay: 0, absent: 0, leave: 0, late: 0, unmarked: 0, off: 0 };
@@ -68,6 +72,8 @@ export default async function DailyAttendancePage({ searchParams }: Props) {
     if (m.status === "present" && sheet.kind === "working" && isLate(m.inTime, sheet.rules)) counts.late += 1;
   }
   const offDay = sheet.kind !== "working";
+  const lockedPeople = sheet.rows.filter((r) => r.lockedMonth);
+  const lockedMonth = lockedPeople[0]?.lockedMonth ?? sheet.month;
   const canMark = sheet.can.create || sheet.can.edit || sheet.can.delete;
   const canViewEmployees = can(user, "finance.employees:view");
 
@@ -93,6 +99,7 @@ export default async function DailyAttendancePage({ searchParams }: Props) {
                 </Link>
               </Button>
             ) : null}
+            {canExport ? <SheetDownload key={sheet.month} month={sheet.month} thisMonth={monthOf(today)} start={monthStartIn(sheet.month, monthStarts)} people={everyone} /> : null}
             {can(user, "hr.leaves:create") ? (
               <Button asChild className="w-full sm:w-auto">
                 <Link href="/hr/attendance/leaves?new=1">
@@ -123,12 +130,20 @@ export default async function DailyAttendancePage({ searchParams }: Props) {
       {sheet.locked ? (
         <Alert role="status" className="border-warning/30 bg-warning/8">
           <Lock />
-          <AlertTitle>{monthLabel(sheet.month)} is locked</AlertTitle>
+          <AlertTitle>{monthLabel(lockedMonth)} is locked</AlertTitle>
           <AlertDescription>
             <p>
               The salary for this month is finalised, so its attendance cannot change.{" "}
-              <Link href={`/hr/attendance/salary?month=${sheet.month}`}>Open the salary for {monthLabel(sheet.month)}</Link>
+              <Link href={`/hr/attendance/salary?month=${lockedMonth}`}>Open the salary for {monthLabel(lockedMonth)}</Link>
             </p>
+          </AlertDescription>
+        </Alert>
+      ) : lockedPeople.length ? (
+        <Alert role="status" className="border-warning/30 bg-warning/8">
+          <Lock />
+          <AlertTitle>{plural(lockedPeople.length, "person is", "people are")} locked on this day</AlertTitle>
+          <AlertDescription>
+            For them this day belongs to a salary month that is finalised ({[...new Set(lockedPeople.map((r) => monthLabel(r.lockedMonth!)))].join(", ")}), because months run from the joining day. Everyone else can still be marked.
           </AlertDescription>
         </Alert>
       ) : sheet.future && canMark ? (

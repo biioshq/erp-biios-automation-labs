@@ -5,7 +5,8 @@ import { NoAccess } from "@/components/shared/no-access";
 import { formatDateTime } from "@/lib/format";
 import { can, requireUser } from "@/server/auth/session";
 import { todayIST } from "@/features/hr/server";
-import { getRulesPageData } from "@/features/hr/rules/queries";
+import { getMonthStartData, getRulesPageData } from "@/features/hr/rules/queries";
+import { MonthStartCard } from "@/features/hr/rules/components/month-start-card";
 import { RulesForm } from "@/features/hr/rules/components/rules-form";
 import { HolidaysPanel } from "@/features/hr/rules/components/holidays-panel";
 
@@ -28,7 +29,7 @@ export default async function AttendanceSettingsPage({ searchParams }: { searchP
   const sp = await searchParams;
   const thisYear = Number(todayIST().slice(0, 4));
   const year = yearFrom(first(sp.year), thisYear);
-  const data = await getRulesPageData(year);
+  const [data, monthStart] = await Promise.all([getRulesPageData(year), getMonthStartData()]);
 
   return (
     <Page>
@@ -57,12 +58,15 @@ export default async function AttendanceSettingsPage({ searchParams }: { searchP
       ) : null}
 
       <div className="grid min-w-0 gap-6 2xl:grid-cols-[minmax(0,1fr)_400px] 2xl:items-start">
-        <RulesForm rules={data.rules} saved={data.saved} leaveUsage={data.leaveUsage} canEdit={canEdit} />
+        <div className="min-w-0 space-y-5">
+          <MonthStartCard key={JSON.stringify(monthStart.changes)} data={monthStart} canEdit={canEdit} />
+          <RulesForm rules={data.rules} saved={data.saved} leaveUsage={data.leaveUsage} canEdit={canEdit} />
+        </div>
         <HolidaysPanel
           year={data.year}
           thisYear={thisYear}
           holidays={data.holidays}
-          lockedMonths={data.lockedMonths}
+          lockedHolidays={data.lockedHolidays}
           weeklyOffs={data.rules.weeklyOffs}
           offSaturdays={data.rules.offSaturdays}
           canEdit={canEdit}

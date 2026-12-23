@@ -10,13 +10,16 @@ import { cn } from "@/lib/utils";
 import { AttendanceBadge } from "../../components/attendance-badge";
 import { SALARY_BASES, WEEKDAYS, type HrRules } from "../../constants";
 import { formatMinutes, weekdayOf, type SalaryDay } from "../calc";
-import { monthLabel, type SalaryRow } from "../types";
+import { monthLabel, shortDay, type SalaryRow } from "../types";
 
 const DIVISOR: Record<HrRules["salaryBasis"], string> = {
   calendar_days: "days in the month",
   fixed_30: "30",
   working_days: "working days in the month",
 };
+
+/** "12 Jan to 11 Feb" */
+const span = (p: { from: string; to: string }) => `${shortDay(p.from)} to ${shortDay(p.to)}`;
 
 function DayStatus({ day }: { day: SalaryDay }) {
   if (day.status === "not_employed") return <span className="text-xs text-muted-foreground">Not employed</span>;
@@ -30,8 +33,8 @@ function DayStatus({ day }: { day: SalaryDay }) {
   return <AttendanceBadge status={day.status} leaveType={day.leaveType} />;
 }
 
-function dayLabel(date: string): string {
-  return `${WEEKDAYS[weekdayOf(date)].short} ${Number(date.slice(8, 10))}`;
+function dayLabel(date: string, withMonth: boolean): string {
+  return `${WEEKDAYS[weekdayOf(date)].short} ${withMonth ? shortDay(date) : Number(date.slice(8, 10))}`;
 }
 
 function kindLabel(day: SalaryDay): string {
@@ -68,8 +71,9 @@ export function SalaryBreakdown({
   onAdjust: () => void;
 }) {
   const d = row.days;
-  const hours = round2(row.overtimeMinutes / 60);
-  const hourly = row.baseDays > 0 && rules.fullDayHours > 0 ? row.monthlySalary / row.baseDays / rules.fullDayHours : 0;
+  // In the month of a switch each part has its own daily rate, so its own hourly rate too.
+  const overtime = (row.parts ?? [{ from: "", to: "", baseDays: row.baseDays, overtimeMinutes: row.overtimeMinutes, overtimePay: row.overtimePay }]).filter((p) => p.overtimePay > 0);
+  const hourly = (baseDays: number) => (baseDays > 0 && rules.fullDayHours > 0 ? row.monthlySalary / baseDays / rules.fullDayHours : 0);
   const basis = SALARY_BASES.find((b) => b.value === row.basis);
   const halfUnpaid = row.breakdown.filter((x) => x.status === "half_day" && !x.leaveType).reduce((sum, x) => sum + x.unpaid, 0);
   const lopParts = [
@@ -86,7 +90,7 @@ export function SalaryBreakdown({
       onOpenChange={onOpenChange}
       size="lg"
       title={row.name}
-      description={`${[row.code, row.designation].filter(Boolean).join(" · ")}${row.code || row.designation ? " · " : ""}${monthLabel(row.month)}`}
+      description={`${[row.code, row.designation].filter(Boolean).join(" · ")}${row.code || row.designation ? " · " : ""}${monthLabel(row.month)}${row.period ? ` (${span(row.period)})` : ""}`}
     >
       <FormSheetBody>
         <div className="space-y-6">
@@ -108,16 +112,24 @@ export function SalaryBreakdown({
             </p>
             {withSalary ? (
               <div className="space-y-1.5 rounded-lg bg-muted/50 px-3 py-2.5 text-sm">
-                <p className="tabular">
-                  {formatCurrency(row.monthlySalary)} × {formatNumber(d.payable)} ÷ {formatNumber(row.baseDays)} ={" "}
-                  <span className="font-semibold">{formatCurrency(row.earned)}</span>
-                </p>
-                {row.overtimePay > 0 ? (
-                  <p className="tabular">
-                    Overtime: {formatNumber(hours)} h × {formatCurrency(hourly, { exact: true })} an hour × {formatNumber(rules.overtimeRate)} ={" "}
-                    <span className="font-semibold">{formatCurrency(row.overtimePay)}</span>
+                {(row.parts ?? [{ from: "", to: "", payable: d.payable, baseDays: row.baseDays, earned: row.earned }]).map((p) => (
+                  <p key={p.from} className="tabular">
+                    {row.parts ? `${span(p)}: ` : ""}
+                    {formatCurrency(row.monthlySalary)} × {formatNumber(p.payable)} ÷ {formatNumber(p.baseDays)} ={" "}
+                    <span className="font-semibold">{formatCurrency(p.earned)}</span>
+                  </p>
+                ))}
+                {row.parts ? (
+                  <p className="text-xs text-pretty text-muted-foreground">
+                    Months start on another day from {monthLabel(row.month)} on, so this one also pays the days left over since the month before.
                   </p>
                 ) : null}
+                {overtime.map((p) => (
+                  <p key={`overtime-${p.from}`} className="tabular">
+                    Overtime{row.parts ? `, ${span(p)}` : ""}: {formatNumber(round2(p.overtimeMinutes / 60))} h × {formatCurrency(hourly(p.baseDays), { exact: true })} an hour × {formatNumber(rules.overtimeRate)} ={" "}
+                    <span className="font-semibold">{formatCurrency(p.overtimePay)}</span>
+                  </p>
+                ))}
                 <p className="tabular">
                   Net: {formatCurrency(row.earned)}
                   {row.overtimePay ? ` + ${formatCurrency(row.overtimePay)} overtime` : ""}
@@ -130,7 +142,7 @@ export function SalaryBreakdown({
               <p className="text-xs text-muted-foreground">Amounts are hidden: your role does not include individual salaries.</p>
             )}
             <p className="text-sm text-muted-foreground">
-              Payable days: {formatNumber(d.payable)} of {formatNumber(row.baseDays)}. Loss of pay: {formatNumber(d.lop)}{" "}
+              Payable days: {formatNumber(d.payable)} of {formatNumber(row.parts ? d.inMonth : row.baseDays)}. Loss of pay: {formatNumber(d.lop)}{" "}
               {d.lop === 1 ? "day" : "days"}
               {lopParts.length ? ` (${lopParts.join(", ")})` : ""}.
               {d.employed < d.inMonth ? ` Employed on ${formatNumber(d.employed)} of ${formatNumber(d.inMonth)} days this month.` : ""}
@@ -205,7 +217,7 @@ export function SalaryBreakdown({
                 <TableBody>
                   {row.breakdown.map((day) => (
                     <TableRow key={day.date} className={cn(day.kind !== "working" && "bg-muted/30", day.status === "not_employed" && "text-muted-foreground")}>
-                      <TableCell className="tabular font-medium">{dayLabel(day.date)}</TableCell>
+                      <TableCell className="tabular font-medium">{dayLabel(day.date, Boolean(row.period))}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">{kindLabel(day)}</TableCell>
                       <TableCell>
                         <DayStatus day={day} />

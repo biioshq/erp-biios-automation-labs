@@ -66,7 +66,7 @@ export function RegisterLegend({ register }: { register: Register }) {
       </ul>
       {register.holidays.length ? (
         <p>
-          <span className="font-medium text-foreground">Holidays this month: </span>
+          <span className="font-medium text-foreground">{register.start === "joining_day" ? "Holidays on these days: " : "Holidays this month: "}</span>
           {register.holidays.map((h) => `${dayLabel(h.date)} ${h.name}`).join(", ")}
         </p>
       ) : null}

@@ -37,7 +37,7 @@ export function HolidaysPanel({
   year,
   thisYear,
   holidays,
-  lockedMonths,
+  lockedHolidays,
   weeklyOffs,
   offSaturdays,
   canEdit,
@@ -45,13 +45,13 @@ export function HolidaysPanel({
   year: number;
   thisYear: number;
   holidays: { id: string; date: string; name: string }[];
-  /** Months ("YYYY-MM") with a finalised salary: their holidays cannot change. */
-  lockedMonths: string[];
+  /** Ids of holidays on days that belong to a finalised salary: they cannot change. */
+  lockedHolidays: string[];
   weeklyOffs: number[];
   offSaturdays: number[];
   canEdit: boolean;
 }) {
-  const locked = new Set(lockedMonths);
+  const locked = new Set(lockedHolidays);
   const count = holidays.length;
   return (
     <Section
@@ -71,7 +71,7 @@ export function HolidaysPanel({
           <ul className="divide-y rounded-lg border">
             {holidays.map((h) => {
               const weekday = WEEKDAYS[weekdayOf(h.date)];
-              const isLocked = locked.has(h.date.slice(0, 7));
+              const isLocked = locked.has(h.id);
               const alsoOff = dayKind(h.date, { weeklyOffs, offSaturdays }, NO_HOLIDAYS).kind === "week_off";
               return (
                 <li key={h.id} className="flex items-center gap-3 px-3 py-2.5">

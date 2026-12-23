@@ -103,6 +103,7 @@ export function EmployeeForm({
         return;
       }
       toast.success(result.message ?? (isEdit ? "Employee updated" : "Employee added"));
+      if (result.data.notice) toast.warning(result.data.notice, { duration: 15_000 });
       emitDataChanged();
       onDone(result.data.id);
     });

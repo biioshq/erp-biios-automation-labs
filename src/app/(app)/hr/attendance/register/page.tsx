@@ -10,12 +10,15 @@ import { formatNumber } from "@/lib/format";
 import { can, requireUser } from "@/server/auth/session";
 import { PeriodNav } from "@/features/hr/components/period-nav";
 import { monthInput } from "@/features/hr/schemas";
-import { monthOf, todayIST } from "@/features/hr/server";
+import { getMonthStarts, monthOf, todayIST } from "@/features/hr/server";
+import { monthStartIn } from "@/features/hr/salary/months";
 import { addMonths } from "@/features/hr/salary/calc";
-import { getRegister } from "@/features/hr/register/queries";
+import { monthLabel } from "@/features/hr/register/format";
+import { getRegister, sheetPeople } from "@/features/hr/register/queries";
 import { RegisterGrid } from "@/features/hr/register/components/register-grid";
 import { RegisterLegend } from "@/features/hr/register/components/register-legend";
-import { RegisterDownload } from "@/features/hr/register/components/register-download";
+import { MonthStartToggle } from "@/features/hr/register/components/month-start-toggle";
+import { SheetDownload } from "@/features/hr/register/components/sheet-download";
 
 export const metadata: Metadata = { title: "Monthly register" };
 
@@ -35,26 +38,56 @@ export default async function RegisterPage({ searchParams }: { searchParams: Pro
   const sp = await searchParams;
   const thisMonth = monthOf(todayIST());
   const month = pickMonth(sp.month, thisMonth);
-  const register = await getRegister(month);
+  // As the salary month is set, unless the other way to start a month was picked.
+  const monthStarts = await getMonthStarts();
+  const own = monthStartIn(month, monthStarts);
+  const start = sp.start === "first" || sp.start === "joining_day" ? sp.start : own;
+  const canExport = can(user, "hr.attendance:export");
+  const [register, everyone] = await Promise.all([getRegister(month, start), canExport ? sheetPeople() : Promise.resolve([])]);
   const people = register.rows.length;
+  const joining = register.start === "joining_day";
+  const noJoinDate = joining ? register.rows.filter((r) => !r.joinDate).map((r) => r.name) : [];
 
   return (
     <Page>
       <PageHeader
         eyebrow="HR"
         title="Monthly register"
-        description="Everyone's attendance for the month, one column a day. Select a day to open it on the daily sheet."
-        actions={can(user, "hr.attendance:export") && people ? <RegisterDownload month={month} label={register.label} /> : null}
+        description={
+          joining
+            ? "Everyone's attendance for the month, from the day each person joined. Select a day to open it on the daily sheet."
+            : "Everyone's attendance for the month, one column a day. Select a day to open it on the daily sheet."
+        }
+        actions={canExport ? <SheetDownload key={`${month}-${start}`} month={month} thisMonth={thisMonth} start={start} people={everyone} /> : null}
       />
 
-      <PeriodNav
-        kind="month"
-        value={month}
-        prev={addMonths(month, -1)}
-        next={month < thisMonth ? addMonths(month, 1) : null}
-        label={register.label}
-        todayValue={thisMonth}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <PeriodNav
+          kind="month"
+          value={month}
+          prev={addMonths(month, -1)}
+          next={month < thisMonth ? addMonths(month, 1) : null}
+          label={register.label}
+          todayValue={thisMonth}
+        />
+        <MonthStartToggle month={month} start={start} />
+      </div>
+
+      {start !== own ? (
+        <p className="text-sm text-muted-foreground">
+          The salary for {register.label} is worked out from {own === "joining_day" ? "each person's joining day" : "the 1st to the last day"}, so its totals can differ from this view.
+        </p>
+      ) : null}
+      {start === "first" && own === "first" && monthStartIn(addMonths(month, -1), monthStarts) === "joining_day" ? (
+        <p className="text-sm text-muted-foreground">
+          Months started on the joining day until {monthLabel(addMonths(month, -1))}, so for some people the first days of {register.label} belong to the salary of the month before.
+        </p>
+      ) : null}
+      {noJoinDate.length ? (
+        <p className="text-sm text-muted-foreground">
+          No joining date is set for {noJoinDate.length > 4 ? `${noJoinDate.slice(0, 4).join(", ")} and ${noJoinDate.length - 4} more` : noJoinDate.join(", ")}, so their month runs from the 1st.
+        </p>
+      ) : null}
 
       {register.locked ? (
         <Alert className="border-info/40 bg-info/5">
@@ -70,7 +103,7 @@ export default async function RegisterPage({ searchParams }: { searchParams: Pro
         <>
           <Section
             title={register.label}
-            description={`${formatNumber(people)} ${people === 1 ? "person" : "people"}, ${formatNumber(register.workingDays)} working ${register.workingDays === 1 ? "day" : "days"}`}
+            description={`${formatNumber(people)} ${people === 1 ? "person" : "people"}${register.workingDays === null ? ", each from their joining day" : `, ${formatNumber(register.workingDays)} working ${register.workingDays === 1 ? "day" : "days"}`}`}
             contentClassName="p-0"
           >
             <RegisterGrid register={register} />

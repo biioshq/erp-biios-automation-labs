@@ -5,8 +5,9 @@ import { connectDB } from "@/server/db";
 import { Employee } from "@/server/models";
 import { AppError } from "@/server/errors";
 import { toDateInput } from "@/lib/dates";
-import { employedOn, finalisedMonths, holidaysBetween, leaveOpenings, marksBetween, monthOf, monthRange, monthsBetween, rulesByMonth } from "../server";
-import { addMonths, dayKind, leaveAllowance, leaveTypeOf, leaveUnits, leaveYearLabel, leaveYearStart } from "../salary/calc";
+import { employedOn, finalisedMonths, getMonthStarts, holidaysBetween, leaveOpenings, marksBetween, monthOf, monthRange, monthsBetween, rulesByMonth } from "../server";
+import { salaryMonthOf } from "../salary/months";
+import { addMonths, datesBetween, dayKind, leaveAllowance, leaveTypeOf, leaveUnits, leaveYearLabel, leaveYearStart } from "../salary/calc";
 import type { LeavePlan } from "./types";
 
 /**
@@ -14,18 +15,6 @@ import type { LeavePlan } from "./types";
  * and the balance before and after. The dialog's preview and recordLeave both use it, so what the
  * dialog shows is what gets saved. Reads only.
  */
-
-const DAY_MS = 86_400_000;
-
-/** Every day from `from` to `to` ("YYYY-MM-DD", both included). */
-export function datesBetween(from: string, to: string): string[] {
-  const out: string[] = [];
-  const [fy, fm, fd] = from.split("-").map(Number);
-  const [ty, tm, td] = to.split("-").map(Number);
-  const end = Date.UTC(ty, tm - 1, td);
-  for (let t = Date.UTC(fy, fm - 1, fd); t <= end; t += DAY_MS) out.push(new Date(t).toISOString().slice(0, 10));
-  return out;
-}
 
 /** The first and last day of the leave year that starts in `yearStart` ("YYYY-MM"). */
 export function leaveYearRange(yearStart: string): { from: string; to: string } {
@@ -45,7 +34,7 @@ export async function planLeave(input: LeavePlanInput): Promise<LeavePlan> {
   await connectDB();
   // Each day by the rules its own month is worked out with, as calcSalary counts it: a month reopened
   // with its rules kept can have other weekly offs than the current rules. Covers the leave year too.
-  const rulesOf = await rulesByMonth(monthsBetween(`${addMonths(monthOf(input.from), -11)}-01`, `${addMonths(monthOf(input.to), 11)}-01`));
+  const [rulesOf, monthStarts] = await Promise.all([rulesByMonth(monthsBetween(`${addMonths(monthOf(input.from), -12)}-01`, `${addMonths(monthOf(input.to), 11)}-01`)), getMonthStarts()]);
   const rules = rulesOf(monthOf(input.from));
 
   const type = leaveTypeOf(rules, input.leaveType);
@@ -62,6 +51,7 @@ export async function planLeave(input: LeavePlanInput): Promise<LeavePlan> {
     joinDate: doc.joinDate ? toDateInput(doc.joinDate) : null,
     exitDate: doc.exitDate ? toDateInput(doc.exitDate) : null,
   };
+  const monthFor = (date: string) => salaryMonthOf(date, person.joinDate, monthStarts);
   // Someone marked as exited without an exit date has no days to mark (as on the daily sheet).
   const exitedWithoutDate = doc.status === "exited" && !person.exitDate;
 
@@ -76,7 +66,7 @@ export async function planLeave(input: LeavePlanInput): Promise<LeavePlan> {
       skippedNotEmployed++;
       continue;
     }
-    const { kind, holidayName } = dayKind(date, rulesOf(monthOf(date)), holidays);
+    const { kind, holidayName } = dayKind(date, rulesOf(monthFor(date)), holidays);
     // The rest of a half day on a day off is the day off, so it is never leave.
     if ((input.skipOffDays || input.halfDay) && kind !== "working") {
       skippedOff.push({ date, kind, holidayName });
@@ -97,7 +87,7 @@ export async function planLeave(input: LeavePlanInput): Promise<LeavePlan> {
     else conflicts.push({ date: m.date, status: m.status, leaveType: m.leaveType ?? null });
   }
 
-  const months = monthsBetween(input.from, input.to);
+  const months = [...new Set(datesBetween(input.from, input.to).map(monthFor))];
   const lockedMonths = [...(await finalisedMonths(months))].sort();
 
   // Balance in the leave year that holds the first day, counted the way calcSalary counts it.
@@ -114,7 +104,7 @@ export async function planLeave(input: LeavePlanInput): Promise<LeavePlan> {
   let replaced = 0;
   for (const m of yearMarks) {
     if (m.leaveType !== type.code || !employedOn(person, m.date)) continue;
-    const units = leaveUnits(m, dayKind(m.date, rulesOf(monthOf(m.date)), holidayOn).kind);
+    const units = leaveUnits(m, dayKind(m.date, rulesOf(monthFor(m.date)), holidayOn).kind);
     usedBefore += units;
     if (recording.has(m.date)) replaced += units;
   }

@@ -6,7 +6,7 @@ import { can, type SessionUser } from "@/server/auth/session";
 import { AppError, isDuplicateKeyError } from "@/server/errors";
 import { PayrollAdjustment, PayrollRun } from "@/server/models";
 import { adjustmentSchema, monthSchema, reopenMonthSchema } from "../schemas";
-import { assertMonthsOpen, employeesBetween, monthOf, monthRange, todayIST } from "../server";
+import { assertMonthsOpen, monthOf, salaryMonthPeople, todayIST } from "../server";
 import { computeSalaryLines, salaryTotals } from "./queries";
 import { monthLabel } from "./types";
 
@@ -35,9 +35,8 @@ export const saveAdjustment = defineAction(
     assertSeesSalaries(user);
     assertNotFuture(input.month);
     await assertMonthsOpen([input.month]);
-    const { from, to } = monthRange(input.month);
-    const employed = await employeesBetween(from, to, { withSalary: false });
-    if (!employed.some((e) => e.id === input.employeeId)) {
+    const { people } = await salaryMonthPeople(input.month, { withSalary: false });
+    if (!people.some((e) => e.id === input.employeeId)) {
       throw new AppError(`This person was not employed in ${monthLabel(input.month)}, or was deleted.`, "not_found");
     }
     const employee = new Types.ObjectId(input.employeeId);

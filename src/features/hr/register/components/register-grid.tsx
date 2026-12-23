@@ -35,10 +35,13 @@ function CellMark({ cell }: { cell: RegisterCell }) {
 /**
  * The month as a grid: people down the side, days across, totals at the end. The first column and
  * the header row stay in place; the grid scrolls inside its own box so the page never scrolls sideways.
- * Each day links to the daily sheet for that day.
+ * Each day links to the daily sheet for that day. With months from the joining day each person has
+ * their own dates, so the date stands above every square and the columns are numbered.
  */
 export function RegisterGrid({ register }: { register: Register }) {
   const { days, rows } = register;
+  const ownDays = register.start === "joining_day";
+  const columns = Array.from({ length: rows.reduce((m, row) => Math.max(m, row.cells.length), 0) }, (_, i) => i);
   return (
     <div
       role="region"
@@ -58,6 +61,14 @@ export function RegisterGrid({ register }: { register: Register }) {
             >
               Employee
             </th>
+            {ownDays
+              ? columns.map((i) => (
+                  <th key={i} scope="col" title={`Day ${i + 1} of each person's month`} className="tabular sticky top-0 z-20 w-9 min-w-9 border-b bg-card px-0 py-2 text-center text-[11px] font-medium text-muted-foreground">
+                    <span className="sr-only">Day </span>
+                    {i + 1}
+                  </th>
+                ))
+              : null}
             {days.map((d) => {
               const off = d.kind !== "working";
               return (
@@ -105,12 +116,28 @@ export function RegisterGrid({ register }: { register: Register }) {
                   {row.name}
                 </span>
                 <span className="block font-mono text-[10px] text-muted-foreground">{row.code}</span>
+                {ownDays ? (
+                  <span className="tabular block text-[11px] text-muted-foreground">
+                    {dayLabel(row.from)} to {dayLabel(row.to)}
+                  </span>
+                ) : null}
               </th>
-              {row.cells.map((cell, i) => {
-                const off = days[i]?.kind !== "working";
+              {row.cells.map((cell) => {
+                const off = cell.kind !== "working";
                 const square = "relative mx-auto flex size-7 items-center justify-center rounded-md text-[10px] font-semibold leading-none";
                 return (
                   <td key={cell.date} className={cn("border-b p-0.5 text-center", off && "bg-muted/50")}>
+                    {ownDays ? (
+                      <span
+                        aria-hidden
+                        className={cn(
+                          "tabular mx-auto block w-fit rounded-full px-1 text-[10px] leading-4 whitespace-nowrap text-muted-foreground",
+                          cell.date === register.today && "bg-primary text-primary-foreground",
+                        )}
+                      >
+                        {cell.date === row.from || cell.date.endsWith("-01") ? dayLabel(cell.date) : Number(cell.date.slice(8, 10))}
+                      </span>
+                    ) : null}
                     {cell.employed ? (
                       <Link
                         href={`/hr/attendance?date=${cell.date}`}
@@ -134,6 +161,8 @@ export function RegisterGrid({ register }: { register: Register }) {
                   </td>
                 );
               })}
+              {/* Months from a joining day differ in length. */}
+              {ownDays && row.cells.length < columns.length ? <td colSpan={columns.length - row.cells.length} className="border-b" /> : null}
               {TOTALS.map((t, i) => {
                 const value = row.totals[t.key];
                 return (

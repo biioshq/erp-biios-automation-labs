@@ -2,7 +2,8 @@ import "server-only";
 
 import { can, type SessionUser } from "@/server/auth/session";
 import { dayKind } from "../salary/calc";
-import { employedOn, employeesBetween, finalisedMonths, holidaysBetween, marksBetween, monthOf, rulesForMonth, todayIST } from "../server";
+import { employedOn, employeesBetween, finalisedMonths, getMonthStarts, holidaysBetween, marksBetween, monthOf, rulesForMonth, todayIST } from "../server";
+import { salaryMonthOf } from "../salary/months";
 import type { DailyRow, DailySheet } from "./types";
 
 /**
@@ -12,13 +13,16 @@ import type { DailyRow, DailySheet } from "./types";
  */
 export async function getDailySheet(date: string, user: SessionUser): Promise<DailySheet> {
   const month = monthOf(date);
-  const [rules, holidays, employees, marks, locked] = await Promise.all([
+  const [rules, holidays, employees, marks, monthStarts] = await Promise.all([
     rulesForMonth(month),
     holidaysBetween(date, date),
     employeesBetween(date, date, { withSalary: false }),
     marksBetween(date, date),
-    finalisedMonths([month]),
+    getMonthStarts(),
   ]);
+  // Months can run from each person's joining day, so the same day can be locked for one person only.
+  const monthFor = (joinDate: string | null) => salaryMonthOf(date, joinDate, monthStarts);
+  const locked = await finalisedMonths([month, ...employees.map((e) => monthFor(e.joinDate))]);
 
   const { kind, holidayName } = dayKind(date, rules, new Map(holidays.map((h) => [h.date, h.name])));
   const byEmployee = new Map(marks.map((m) => [m.employeeId, m]));
@@ -33,6 +37,7 @@ export async function getDailySheet(date: string, user: SessionUser): Promise<Da
         code: e.code,
         designation: e.designation ?? null,
         department: e.department,
+        lockedMonth: locked.has(monthFor(e.joinDate)) ? monthFor(e.joinDate) : null,
         mark: m
           ? {
               status: m.status,
@@ -56,7 +61,7 @@ export async function getDailySheet(date: string, user: SessionUser): Promise<Da
     rules,
     kind,
     holidayName,
-    locked: locked.has(month),
+    locked: rows.length ? rows.every((r) => r.lockedMonth) : locked.has(month),
     future: date > today,
     rows,
     can: {

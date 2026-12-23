@@ -12,7 +12,7 @@ import { formatCurrency, formatNumber, round2 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { HrRules } from "../../constants";
 import { formatMinutes } from "../calc";
-import type { SalaryRow, SalaryTotals } from "../types";
+import { shortDay, type SalaryRow, type SalaryTotals } from "../types";
 import { AdjustmentDialog } from "./adjustment-dialog";
 import { SalaryBreakdown } from "./salary-breakdown";
 
@@ -145,6 +145,11 @@ export function SalaryTable({
             {r.name}
           </button>
           <span className="block truncate text-xs text-muted-foreground">{[r.code, r.designation].filter(Boolean).join(" · ")}</span>
+          {r.period ? (
+            <span className="tabular block truncate text-xs text-muted-foreground">
+              {shortDay(r.period.from)} to {shortDay(r.period.to)}
+            </span>
+          ) : null}
         </TableCell>
         {withSalary ? (
           <TableCell className={num}>
@@ -152,7 +157,7 @@ export function SalaryTable({
           </TableCell>
         ) : null}
         <TableCell className={num}>
-          {formatNumber(d.payable)} <span className="text-muted-foreground">of {formatNumber(r.baseDays)}</span>
+          {formatNumber(d.payable)} <span className="text-muted-foreground">of {formatNumber(r.parts ? d.inMonth : r.baseDays)}</span>
         </TableCell>
         <TableCell className={cn(num, d.lop > 0 ? "text-danger" : "text-muted-foreground")}>{formatNumber(d.lop)}</TableCell>
         {withSalary ? (

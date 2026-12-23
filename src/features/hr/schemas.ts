@@ -146,6 +146,10 @@ export type AdjustmentInput = z.input<typeof adjustmentSchema>;
 
 export const monthSchema = z.object({ month: monthInput });
 
+/** From which month on a salary month starts on the 1st or on each person's joining day. */
+export const monthStartSchema = z.object({ from: monthInput, start: z.enum(["first", "joining_day"], { error: "Pick how months start" }) });
+export type MonthStartInput = z.input<typeof monthStartSchema>;
+
 /** Reopening keeps the rules the month was finalised with, unless asked for the current ones. */
 export const reopenMonthSchema = z.object({ month: monthInput, useCurrentRules: z.boolean().optional().default(false) });
 

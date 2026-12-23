@@ -7,7 +7,7 @@ import { renderXlsx } from "@/features/reports/server/render-xlsx";
 import type { ReportColumn, ReportData, ReportRow, ReportSection, SummaryItem } from "@/features/reports/types";
 import { monthInput } from "@/features/hr/schemas";
 import { attendanceStatusLabel, type AttendanceStatus } from "@/features/hr/constants";
-import { monthOf, todayIST } from "@/features/hr/server";
+import { monthOf, monthRange, todayIST } from "@/features/hr/server";
 import { getSalaryMonth } from "@/features/hr/salary/queries";
 import { monthLabel, type SalaryMonthData } from "@/features/hr/salary/types";
 import type { SalaryDay } from "@/features/hr/salary/calc";
@@ -33,10 +33,13 @@ function dayKindLabel(day: SalaryDay): string {
 /** The page's lines as a report: one table of people, one of their days. Amounts only with `withSalary`. */
 function toReport(data: SalaryMonthData, monthOver: boolean): Omit<ReportData, "type"> {
   const amounts = data.withSalary;
+  const ownMonths = data.rows.some((r) => r.period);
   const columns: ReportColumn[] = [
     col("name", "Employee", "text", 24),
     col("code", "Code", "text", 10),
     col("designation", "Designation", "text", 18),
+    // Only when months run from each person's joining day.
+    ...(ownMonths ? [col("from", "From", "date", 12), col("to", "To", "date", 12)] : []),
     ...(amounts ? [col("monthlySalary", "Monthly salary", "money", 14)] : []),
     col("baseDays", "Base days", "number", 9),
     col("payable", "Payable days", "number", 10),
@@ -68,6 +71,8 @@ function toReport(data: SalaryMonthData, monthOver: boolean): Omit<ReportData, "
     name: r.name,
     code: r.code,
     designation: r.designation ?? "",
+    from: r.period?.from ?? monthRange(r.month).from,
+    to: r.period?.to ?? monthRange(r.month).to,
     monthlySalary: r.monthlySalary,
     baseDays: r.baseDays,
     payable: r.days.payable,
@@ -201,7 +206,7 @@ export async function GET(request: NextRequest) {
   try {
     const data = await getSalaryMonth(month, { withSalary: can(user, "data.salaries") });
     // The renderers do not read the report type, which only names the built-in reports.
-    const report = toReport(data, month < thisMonth) as ReportData;
+    const report = toReport(data, data.lastDay < todayIST()) as ReportData;
     const body = format === "csv" ? renderCsv(report) : await renderXlsx(report);
     const fileName = `salary-${month}.${format}`;
     return new NextResponse(new Uint8Array(body), {

@@ -21,6 +21,8 @@ export type DailyRow = {
   code: string;
   designation: string | null;
   department: string;
+  /** The finalised salary month ("YYYY-MM") this day belongs to for this person, or null while it can change. */
+  lockedMonth: string | null;
   mark: DailyMark | null;
 };
 
@@ -33,7 +35,7 @@ export type DailySheet = {
   rules: HrRules;
   kind: DayKind;
   holidayName: string | null;
-  /** The month's salary is finalised, so its attendance cannot change. */
+  /** The salary month this day belongs to is finalised for everyone here, so its attendance cannot change. */
   locked: boolean;
   /** The day is after today: only leave, holidays and weekly offs can be marked. */
   future: boolean;

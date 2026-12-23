@@ -15,6 +15,7 @@ export function HowItWorks({
   finalised,
   rulesHref,
   withSalary,
+  ownMonths,
 }: {
   rules: HrRules;
   month: string;
@@ -22,6 +23,8 @@ export function HowItWorks({
   /** Link to the attendance rules in Settings, for people who may open it. */
   rulesHref: string | null;
   withSalary: boolean;
+  /** Months run from each person's joining day. */
+  ownMonths: boolean;
 }) {
   const basis = SALARY_BASES.find((b) => b.value === rules.salaryBasis);
   const unmarked = UNMARKED_RULES.find((u) => u.value === rules.unmarkedDays);
@@ -41,6 +44,9 @@ export function HowItWorks({
     : "No leave types are set, so leave is not paid.";
 
   const items: [string, string][] = [
+    ...(ownMonths
+      ? [["Salary month", "From each person's joining day to the day before it in the next month. The daily rate uses the days of that month. People with no joining date have months from the 1st."] as [string, string]]
+      : []),
     ["Salary basis", `${basis?.label ?? rules.salaryBasis}. ${basis?.description ?? ""}`],
     ["Days nobody marked", `${unmarked?.label ?? rules.unmarkedDays}. ${unmarked?.description ?? ""}`],
     ["Late arrivals", late + early],

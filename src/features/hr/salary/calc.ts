@@ -19,6 +19,9 @@
  * - Salary earned = monthly salary × payable days ÷ base days (days in the month, 30, or working
  *   days, by the salary basis). On fixed 30 days, a part month is its share of 30. Overtime,
  *   bonuses and deductions are added on top.
+ * - A month is the calendar month, or the person's own month from their joining day (`period`, worked
+ *   out in ./months). A month of more than one part (only when the setting changes) is the sum of its
+ *   parts, each at its own daily rate; late arrivals are counted over the whole month.
  */
 import { round2 } from "@/lib/format";
 import type { AttendanceStatus, HrRules, LeaveType, SalaryBasis } from "../constants";
@@ -47,18 +50,27 @@ export type CalcHoliday = { date: string; name: string };
 
 export type LeaveOpeningDays = { used: number; extra: number };
 
+/** Days paid at one daily rate: `from` to `to`, a share of the full month `span`. */
+export type SalaryPart = { from: string; to: string; span: { from: string; to: string } };
+/** The days a salary month covers for one person. */
+export type SalaryPeriod = { from: string; to: string; parts: SalaryPart[] };
+
 export type CalcInput = {
   /** "YYYY-MM" */
   month: string;
+  /** The days the month covers for this person. Left out: the calendar month. */
+  period?: SalaryPeriod | null;
   employee: CalcEmployee;
   /** This employee's marks in the month (others are ignored). */
   marks: CalcMark[];
   rules: HrRules;
   holidays: CalcHoliday[];
-  /** Leave days of each type (by code) used earlier in the same leave year, before this month. */
+  /** Leave days of each type (by code) used earlier in the leave year of the month's first day, before this month. */
   leaveUsedBefore?: Record<string, number>;
   /** Leave used before the system had it, and extra (carried forward) days, by type code, for this leave year. */
   leaveOpening?: Record<string, LeaveOpeningDays>;
+  /** The same for the next leave year, for a month from a joining day that runs into it. */
+  nextLeaveOpening?: Record<string, LeaveOpeningDays>;
   adjustment?: { additions: number; deductions: number; note?: string | null } | null;
   /** "YYYY-MM-DD", today in India. Days after it are still to come. */
   today: string;
@@ -94,6 +106,10 @@ export type SalaryLine = {
   code: string;
   designation: string | null;
   month: string;
+  /** The days the month covered, when it was not the calendar month. */
+  period?: { from: string; to: string };
+  /** What each part of the month paid, when it had more than one. */
+  parts?: { from: string; to: string; days: number; payable: number; lop: number; baseDays: number; earned: number; overtimeMinutes: number; overtimePay: number }[];
   monthlySalary: number;
   basis: SalaryBasis;
   /** The divisor: days in the month, 30, or working days in the month. */
@@ -224,6 +240,14 @@ export function monthDates(month: string): string[] {
   return Array.from({ length: daysInMonth(month) }, (_, i) => `${month}-${pad(i + 1)}`);
 }
 
+/** Every day from `from` to `to`, both included. */
+export function datesBetween(from: string, to: string): string[] {
+  const out: string[] = [];
+  const end = Date.parse(to);
+  for (let t = Date.parse(from); t <= end; t += 86_400_000) out.push(new Date(t).toISOString().slice(0, 10));
+  return out;
+}
+
 /** 0 (Sunday) to 6 (Saturday) for "YYYY-MM-DD". */
 export function weekdayOf(date: string): number {
   const [y, m, d] = date.split("-").map(Number);
@@ -294,12 +318,14 @@ export function leaveUnits(mark: { status: string; leaveType?: string | null }, 
 
 export function calcSalary(input: CalcInput): SalaryLine {
   const { month, employee, rules, today } = input;
-  const dates = monthDates(month);
-  const holidays = new Map(input.holidays.filter((h) => h.date.startsWith(month)).map((h) => [h.date, h.name]));
-  const marks = new Map(input.marks.filter((m) => m.date.startsWith(month)).map((m) => [m.date, m]));
+  const calendarMonth = { from: `${month}-01`, to: `${month}-${pad(daysInMonth(month))}` };
+  const period: SalaryPeriod = input.period ?? { ...calendarMonth, parts: [{ ...calendarMonth, span: calendarMonth }] };
+  const holidays = new Map(input.holidays.map((h) => [h.date, h.name]));
+  const marks = new Map(input.marks.filter((m) => m.date >= period.from && m.date <= period.to).map((m) => [m.date, m]));
   const used: Record<string, number> = { ...(input.leaveUsedBefore ?? {}) };
-  for (const [code, o] of Object.entries(input.leaveOpening ?? {})) used[code] = (used[code] ?? 0) + o.used;
-  const yearStart = leaveYearStart(month, rules.leaveYearStartMonth);
+  let opening = input.leaveOpening;
+  for (const [code, o] of Object.entries(opening ?? {})) used[code] = (used[code] ?? 0) + o.used;
+  let yearStart = leaveYearStart(period.from.slice(0, 7), rules.leaveYearStartMonth);
   const leaveRows = new Map<string, { code: string; name: string; days: number; paidDays: number }>();
   const warnings: string[] = [];
   /** Leave codes on marks that the rules do not know ("" for leave without a type), with their days. */
@@ -318,7 +344,7 @@ export function calcSalary(input: CalcInput): SalaryLine {
     const before = used[type.code] ?? 0;
     used[type.code] = before + units;
     if (!type.paid) return { paid: 0, unpaid: units, note: null };
-    const allowance = leaveAllowance(type, employee.joinDate, yearStart, input.leaveOpening?.[type.code]?.extra);
+    const allowance = leaveAllowance(type, employee.joinDate, yearStart, opening?.[type.code]?.extra);
     if (allowance === null) {
       row.paidDays += units;
       return { paid: units, unpaid: 0, note: null };
@@ -330,13 +356,21 @@ export function calcSalary(input: CalcInput): SalaryLine {
   };
 
   const d = {
-    inMonth: dates.length, employed: 0, working: 0, weekOffs: 0, holidays: 0, present: 0, halfDays: 0, absent: 0,
+    inMonth: 0, employed: 0, working: 0, weekOffs: 0, holidays: 0, present: 0, halfDays: 0, absent: 0,
     leavePaid: 0, leaveUnpaid: 0, unmarked: 0, upcoming: 0, late: 0, early: 0, lateDeduction: 0, lop: 0, payable: 0,
   };
+  /** What the pay of each part is worked out from. */
+  const parts = period.parts.map((part) => {
+    const span = datesBetween(part.span.from, part.span.to);
+    return {
+      ...part,
+      spanDays: span.length,
+      spanWorking: span.filter((date) => dayKind(date, rules, holidays).kind === "working").length,
+      days: 0, employed: 0, employedWorking: 0, paid: 0, unpaid: 0, unpaidWorking: 0, overtime: 0,
+    };
+  });
   let employedWorking = 0;
-  let unpaidTotal = 0;
   let paidTotal = 0;
-  let unpaidWorking = 0;
   let paidWorking = 0;
   let workedOffDay = false;
   let offDayLeave = 0;
@@ -346,7 +380,17 @@ export function calcSalary(input: CalcInput): SalaryLine {
   let overtime = 0;
   const breakdown: SalaryDay[] = [];
 
-  for (const date of dates) {
+  for (const part of parts) for (const date of datesBetween(part.from, part.to)) {
+    // A month from a joining day can run into the next leave year, whose allowances start again.
+    const year = leaveYearStart(date.slice(0, 7), rules.leaveYearStartMonth);
+    if (year !== yearStart) {
+      yearStart = year;
+      opening = input.nextLeaveOpening;
+      for (const code of Object.keys(used)) delete used[code];
+      for (const [code, o] of Object.entries(opening ?? {})) used[code] = o.used;
+    }
+    d.inMonth++;
+    part.days++;
     const { kind, holidayName } = dayKind(date, rules, holidays);
     if (kind === "working") d.working++;
     else if (kind === "week_off") d.weekOffs++;
@@ -361,7 +405,11 @@ export function calcSalary(input: CalcInput): SalaryLine {
     breakdown.push(day);
     if (!employed) continue;
     d.employed++;
-    if (kind === "working") employedWorking++;
+    part.employed++;
+    if (kind === "working") {
+      employedWorking++;
+      part.employedWorking++;
+    }
 
     if (!mark) {
       if (date > today) {
@@ -445,52 +493,89 @@ export function calcSalary(input: CalcInput): SalaryLine {
       if (mark.status === "present" || mark.status === "half_day") {
         day.overtimeMinutes = kind === "working" ? (mark.status === "present" ? Math.max(0, day.workedMinutes - rules.fullDayHours * 60) : 0) : day.workedMinutes;
         overtime += day.overtimeMinutes;
+        part.overtime += day.overtimeMinutes;
       }
     }
-    unpaidTotal += day.unpaid;
+    part.paid += day.paid;
+    part.unpaid += day.unpaid;
     paidTotal += day.paid;
     if (kind === "working") {
-      unpaidWorking += day.unpaid;
+      part.unpaidWorking += day.unpaid;
       paidWorking += day.paid;
     }
   }
 
   d.lateDeduction = rules.lateMarksPerHalfDay > 0 ? Math.floor((d.late + d.early) / rules.lateMarksPerHalfDay) * 0.5 : 0;
 
-  // Payable days and the divisor, by the salary basis.
-  let baseDays: number;
-  let payable: number;
-  if (rules.salaryBasis === "working_days") {
-    baseDays = d.working;
-    payable = employedWorking - unpaidWorking - d.lateDeduction;
-    d.lop = unpaidWorking + d.lateDeduction;
-  } else if (rules.salaryBasis === "fixed_30") {
-    baseDays = 30;
-    // A full month is 30 days. A part month is its share of 30 (17 of 31 days is 16.45), so a day
-    // outside employment costs about one day in every month: never nothing (a 31-day month) and
-    // never three (February). Each unpaid day then costs one day in 30.
-    const employedDays = d.employed === d.inMonth ? 30 : (d.employed * 30) / d.inMonth;
-    payable = employedDays - unpaidTotal - d.lateDeduction;
-    d.lop = unpaidTotal + d.lateDeduction;
-  } else {
-    baseDays = d.inMonth;
-    payable = d.employed - unpaidTotal - d.lateDeduction;
-    d.lop = unpaidTotal + d.lateDeduction;
-  }
-  // Nothing paid (every employed day unpaid) earns nothing, also on fixed_30 in a short month.
-  // Weekly offs and holidays alone do not earn pay either, unless the person worked on one.
-  payable = Math.min(baseDays, Math.max(0, payable));
-  if (payable > 0 && (paidTotal === 0 || (employedWorking > 0 && paidWorking === 0 && !workedOffDay))) {
-    d.lop += payable;
-    payable = 0;
-    if (paidTotal > 0) warnings.push("No working day was paid, so weekly offs and holidays are not paid either.");
-  }
-  d.payable = payable;
+  // Weekly offs and holidays alone do not earn pay, unless the person worked on one.
+  const nothingPaid = paidTotal === 0 || (employedWorking > 0 && paidWorking === 0 && !workedOffDay);
+  let withheld = false;
 
+  // Payable days and the divisor of each part, by the salary basis, before late arrivals.
+  const beforeLate = parts.map((part) => {
+    let baseDays: number;
+    let payable: number;
+    let lop: number;
+    if (rules.salaryBasis === "working_days") {
+      baseDays = part.spanWorking;
+      payable = part.employedWorking - part.unpaidWorking;
+      lop = part.unpaidWorking;
+    } else if (rules.salaryBasis === "fixed_30") {
+      baseDays = 30;
+      // A full month is 30 days. A part month is its share of 30 (17 of 31 days is 16.45), so a day
+      // outside employment costs about one day in every month: never nothing (a 31-day month) and
+      // never three (February). Each unpaid day then costs one day in 30.
+      const employedDays = part.employed === part.spanDays ? 30 : (part.employed * 30) / part.spanDays;
+      payable = employedDays - part.unpaid;
+      lop = part.unpaid;
+    } else {
+      baseDays = part.spanDays;
+      payable = part.employed - part.unpaid;
+      lop = part.unpaid;
+    }
+    // Nothing paid (every employed day unpaid) earns nothing, also on fixed_30 in a short month.
+    payable = Math.min(baseDays, Math.max(0, payable));
+    if (payable > 0 && (nothingPaid || part.paid === 0)) {
+      if (nothingPaid) withheld = true;
+      lop += payable;
+      payable = 0;
+    }
+    return { ...part, baseDays, payable, lop };
+  });
+
+  // Late arrivals come off the last part, and off the one before it when nothing is left to pay there.
+  let lateDays = d.lateDeduction;
+  for (let i = beforeLate.length - 1; i >= 0; i--) {
+    const part = beforeLate[i];
+    const taken = i === 0 ? lateDays : Math.min(lateDays, part.payable);
+    part.payable = Math.max(0, part.payable - taken);
+    part.lop += taken;
+    lateDays -= taken;
+  }
+
+  const paidParts = beforeLate.map(({ baseDays, payable, lop, ...part }) => {
+    d.lop += lop;
+    d.payable += payable;
+    const hourly = rules.fullDayHours > 0 && baseDays > 0 ? monthly / baseDays / rules.fullDayHours : 0;
+    return {
+      from: part.from,
+      to: part.to,
+      days: part.days,
+      payable,
+      lop,
+      baseDays,
+      earned: baseDays > 0 ? round2((monthly * payable) / baseDays) : 0,
+      overtimeMinutes: part.overtime,
+      overtimePay: rules.overtimeRate > 0 ? round2((part.overtime / 60) * hourly * rules.overtimeRate) : 0,
+    };
+  });
+  if (withheld && paidTotal > 0) warnings.push("No working day was paid, so weekly offs and holidays are not paid either.");
+
+  // The month's own daily rate is the last part's: the parts before it are days left over by a switch.
+  const { baseDays } = paidParts[paidParts.length - 1];
   const perDay = baseDays > 0 ? monthly / baseDays : 0;
-  const earned = baseDays > 0 ? round2((monthly * payable) / baseDays) : 0;
-  const hourly = rules.fullDayHours > 0 ? perDay / rules.fullDayHours : 0;
-  const overtimePay = rules.overtimeRate > 0 ? round2((overtime / 60) * hourly * rules.overtimeRate) : 0;
+  const earned = round2(paidParts.reduce((sum, p) => sum + p.earned, 0));
+  const overtimePay = round2(paidParts.reduce((sum, p) => sum + p.overtimePay, 0));
   const additions = round2(Math.max(0, input.adjustment?.additions ?? 0));
   const deductions = round2(Math.max(0, input.adjustment?.deductions ?? 0));
   const gross = round2(earned + overtimePay + additions - deductions);
@@ -515,6 +600,8 @@ export function calcSalary(input: CalcInput): SalaryLine {
     code: employee.code,
     designation: employee.designation ?? null,
     month,
+    ...(input.period ? { period: { from: period.from, to: period.to } } : {}),
+    ...(paidParts.length > 1 ? { parts: paidParts } : {}),
     monthlySalary: monthly,
     basis: rules.salaryBasis,
     baseDays,

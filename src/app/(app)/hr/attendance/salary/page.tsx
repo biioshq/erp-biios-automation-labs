@@ -14,7 +14,7 @@ import { monthOf, todayIST } from "@/features/hr/server";
 import { PeriodNav } from "@/features/hr/components/period-nav";
 import { addMonths, formatMinutes } from "@/features/hr/salary/calc";
 import { getSalaryMonth } from "@/features/hr/salary/queries";
-import { monthLabel } from "@/features/hr/salary/types";
+import { monthLabel, shortDay } from "@/features/hr/salary/types";
 import { HowItWorks } from "@/features/hr/salary/components/how-it-works";
 import { SalaryActions } from "@/features/hr/salary/components/salary-actions";
 import { SalaryTable } from "@/features/hr/salary/components/salary-table";
@@ -58,7 +58,9 @@ export default async function SalaryFromAttendancePage({ searchParams }: { searc
 
   const data = await getSalaryMonth(month, { withSalary });
   const { totals } = data;
-  const monthOver = month < thisMonth;
+  const monthOver = data.lastDay < todayIST();
+  // Months from the joining day end on different days for different people.
+  const ownMonths = data.rows.some((r) => r.period);
 
   return (
     <Page>
@@ -92,6 +94,7 @@ export default async function SalaryFromAttendancePage({ searchParams }: { searc
       ) : (
         <p className="text-sm text-muted-foreground">
           Worked out live from attendance.
+          {ownMonths ? ` Each person's month runs from their joining day; the last one ends on ${shortDay(data.lastDay)}.` : ""}
           {monthOver ? "" : " The month is not over yet: days still to come are counted as paid."}
           {data.run?.status === "reopened" && data.run.reopenedAt
             ? ` Reopened on ${formatDateTime(data.run.reopenedAt)}${data.run.reopenedByName ? ` by ${data.run.reopenedByName}` : ""}.`
@@ -164,6 +167,7 @@ export default async function SalaryFromAttendancePage({ searchParams }: { searc
         finalised={data.finalised}
         rulesHref={can(user, "hr.settings:view") ? "/settings/attendance" : null}
         withSalary={withSalary}
+        ownMonths={ownMonths}
       />
     </Page>
   );

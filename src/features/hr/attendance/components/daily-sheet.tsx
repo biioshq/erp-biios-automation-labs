@@ -114,7 +114,7 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
         const original = fromMark(row.mark);
         const draft = edits[row.employeeId] ?? original;
         const changed = saveKey(draft) !== saveKey(original);
-        const editable = !locked && (row.mark ? sheet.can.edit : sheet.can.create);
+        const editable = !row.lockedMonth && (row.mark ? sheet.can.edit : sheet.can.create);
         const timedNow = isTimed(draft.status);
         const fullDay = draft.status === "present" && kind === "working";
         // The page refreshes by itself; a row edited before someone else changed its mark must not replace it.
@@ -125,7 +125,7 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
           changed,
           clearing: changed && !draft.status && row.mark !== null,
           editable,
-          clearable: !locked && row.mark !== null && sheet.can.delete,
+          clearable: !row.lockedMonth && row.mark !== null && sheet.can.delete,
           error: stale ? "Someone else changed this mark. Undo this row to see it" : changed ? rowError(draft, future, rules) : null,
           hint:
             fullDay && isShort(draft.inTime, draft.outTime, rules)
@@ -141,7 +141,7 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
           nightShift: timedNow && draft.inTime !== null && draft.outTime !== null && (toMinutes(draft.outTime) ?? 0) < (toMinutes(draft.inTime) ?? 0),
         };
       }),
-    [rows, edits, locked, sheet.can, sheet.today, date, future, rules, kind],
+    [rows, edits, sheet.can, sheet.today, date, future, rules, kind],
   );
 
   const changedViews = views.filter((v) => v.changed);

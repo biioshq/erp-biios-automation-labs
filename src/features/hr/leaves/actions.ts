@@ -10,8 +10,8 @@ import { fromDateInput, toDateInput } from "@/lib/dates";
 import { formatDate } from "@/lib/format";
 import { attendanceStatusLabel } from "../constants";
 import { leaveFormSchema, leaveOpeningSchema } from "../schemas";
-import { assertLaterLeaveOpen, assertMonthsOpen, ensureHrIndexes, getHrRules, monthOf, monthsBetween, todayIST } from "../server";
-import { leaveTypeOf, leaveYearStart } from "../salary/calc";
+import { assertDaysOpen, assertLaterLeaveOpen, ensureHrIndexes, getHrRules, todayIST } from "../server";
+import { datesBetween, leaveTypeOf, leaveYearStart } from "../salary/calc";
 import { planLeave } from "./plan";
 import { deleteLeaveSchema, leavePreviewSchema } from "./schemas";
 import type { LeavePlan } from "./types";
@@ -19,6 +19,11 @@ import type { LeavePlan } from "./types";
 const REVALIDATE: [string, "layout"][] = [["/hr", "layout"]];
 
 const dayLabel = (date: string) => formatDate(fromDateInput(date));
+
+async function joinDateOf(employeeId: string): Promise<string | null> {
+  const person = await Employee.findById(employeeId, { joinDate: 1 }).lean();
+  return person?.joinDate ? toDateInput(person.joinDate) : null;
+}
 
 /** Works out what a leave would record, without saving anything. Used by the record leave dialog. */
 export const previewLeave = defineAction(
@@ -34,7 +39,8 @@ export const previewLeave = defineAction(
 export const recordLeave = defineAction(
   leaveFormSchema,
   async (input, user) => {
-    await assertMonthsOpen(monthsBetween(input.from, input.to));
+    const joinDate = await joinDateOf(input.employeeId);
+    await assertDaysOpen(datesBetween(input.from, input.to).map((date) => ({ date, joinDate })));
     const plan = await planLeave(input);
 
     if (!plan.days.length) {
@@ -67,7 +73,7 @@ export const recordLeave = defineAction(
       );
     }
 
-    await assertLaterLeaveOpen(plan.days.map(monthOf));
+    await assertLaterLeaveOpen(plan.days.map((date) => ({ date, joinDate })));
 
     const employee = new Types.ObjectId(plan.employee.id);
     const userId = new Types.ObjectId(user.id);
@@ -132,9 +138,10 @@ export const deleteLeave = defineAction(
     const people = new Set(marks.map((m) => String(m.employee)));
     if (people.size > 1) throw new AppError("Those days belong to more than one person. Delete one person's leave at a time.", "invalid");
 
-    const months = [...new Set(marks.map((m) => monthOf(toDateInput(m.date))))];
-    await assertMonthsOpen(months);
-    await assertLaterLeaveOpen(months);
+    const joinDate = await joinDateOf(String(marks[0].employee));
+    const days = marks.map((m) => ({ date: toDateInput(m.date), joinDate }));
+    await assertDaysOpen(days);
+    await assertLaterLeaveOpen(days);
     // Worked: it has an in time, or was marked as a half day on the daily sheet. A half day still to come cannot stand without leave.
     const today = todayIST();
     const worked = marks.filter((m) => m.status === "half_day" && toDateInput(m.date) <= today && (m.inTime || !m.leaveBatch)).map((m) => m._id);

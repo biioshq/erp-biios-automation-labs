@@ -13,6 +13,7 @@ import type { RecurringFrequency } from "@/lib/constants";
 import { employeeFormSchema, employeeIdSchema, type EmployeeFormValues } from "./schemas";
 import { getEmployee, linkedSalarySchedule, primarySalarySchedule, salarySchedulesFor } from "./queries";
 import type { EmployeeDetail } from "./types";
+import { assertEmploymentMayChange, finalisedMonthsMoved, reopenNotice } from "@/features/hr/server";
 
 const REVALIDATE: [string, "layout"][] = [["/finance", "layout"]];
 
@@ -185,6 +186,11 @@ function baseFields(v: EmployeeFormValues) {
   };
 }
 
+const employmentOf = (e: { joinDate?: Date | null; exitDate?: Date | null }) => ({
+  joinDate: e.joinDate ? toDateInput(e.joinDate) : null,
+  exitDate: e.exitDate ? toDateInput(e.exitDate) : null,
+});
+
 /**
  * Ending a person's time at the company ends their project memberships on the exit date. A future exit keeps them
  * on their teams until that day (a membership is current until its end date, see ./membership), as their salary
@@ -269,7 +275,7 @@ export const createEmployee = defineAction(
     });
     if (scheduleId) await Employee.updateOne({ _id: created._id }, { $set: { salaryRecurring: scheduleId } });
     if (fields.exitDate) await syncMemberships(created._id, null, fields.exitDate);
-    return { id: String(created._id), code };
+    return { id: String(created._id), code, notice: reopenNotice(await finalisedMonthsMoved(null, employmentOf(fields))) };
   },
   { revalidate: REVALIDATE, message: "Employee added", permission: "finance.employees:create" },
 );
@@ -289,6 +295,10 @@ export const updateEmployee = defineAction(
     // The salary schedule in Recurring changes at once, so a raise cannot be entered ahead here.
     if (input.salaryFrom && input.salaryFrom > thisMonth) throw new AppError("A new salary can start this month or earlier.", "invalid", { salaryFrom: ["Pick this month or an earlier one"] });
     const salaryHistory = salaryHistoryAfter(existing, monthlySalary, seesPay ? input.salaryFrom : undefined, thisMonth);
+
+    // Someone marked as exited without a date has no days here.
+    const before = existing.status === "exited" && !existing.exitDate ? null : employmentOf(existing);
+    const notice = await assertEmploymentMayChange(before, employmentOf(fields));
 
     const scheduleId = await syncSalarySchedule(existing, {
       name: input.name,
@@ -313,7 +323,7 @@ export const updateEmployee = defineAction(
       },
     );
     await syncMemberships(existing._id, existing.status === "exited" ? existing.exitDate : null, fields.exitDate);
-    return { id: input.id };
+    return { id: input.id, notice };
   },
   { revalidate: REVALIDATE, message: "Employee updated", permission: "finance.employees:edit" },
 );

@@ -3,11 +3,12 @@ import "server-only";
 import { Types } from "mongoose";
 import { connectDB } from "@/server/db";
 import { Expense, PayrollAdjustment, PayrollRun, User } from "@/server/models";
-import { fromDateInput } from "@/lib/dates";
+import { fromDateInput, toDateInput } from "@/lib/dates";
 import { round2 } from "@/lib/format";
 import type { HrRules } from "../constants";
-import { employeesBetween, holidaysBetween, leaveOpenings, leaveUsedBefore, marksBetween, monthRange, rulesForMonth, todayIST } from "../server";
-import { addMonths, calcSalary, leaveYearStart, type CalcMark, type SalaryLine } from "./calc";
+import { holidaysBetween, leaveOpenings, leaveUsedBefore, marksBetween, monthRange, rulesForMonth, salaryMonthPeople, todayIST } from "../server";
+import { calcSalary, leaveYearStart, type CalcMark, type SalaryLine } from "./calc";
+import { isCalendarMonth, monthStartIn, shiftDate } from "./months";
 import type { SalaryMonthData, SalaryRow, SalaryRunInfo, SalaryTotals } from "./types";
 
 /**
@@ -29,6 +30,7 @@ function withoutAmounts(line: SalaryLine): SalaryLine {
     additions: 0,
     deductions: 0,
     net: 0,
+    ...(line.parts ? { parts: line.parts.map((p) => ({ ...p, earned: 0, overtimePay: 0 })) } : {}),
     adjustmentNote: null,
     warnings: line.warnings.filter((w) => !AMOUNT_WARNINGS.some((r) => r.test(w))),
   };
@@ -48,18 +50,19 @@ async function adjustmentsFor(month: string): Promise<Map<string, { additions: n
  * never loads a monthly salary or an adjustment, and the lines carry no amounts.
  */
 export async function computeSalaryLines(month: string, opts: { withSalary: boolean }): Promise<{ lines: SalaryLine[]; rules: HrRules }> {
-  const { from, to } = monthRange(month);
-  const [rules, employees, holidays] = await Promise.all([
-    rulesForMonth(month),
-    employeesBetween(from, to, { withSalary: opts.withSalary }),
-    holidaysBetween(from, to),
-  ]);
+  const [rules, { people: employees, monthStarts }] = await Promise.all([rulesForMonth(month), salaryMonthPeople(month, opts)]);
   if (!employees.length) return { lines: [], rules };
   const ids = employees.map((e) => e.id);
-  const [marks, used, openings, adjustments] = await Promise.all([
+  const { from, to: monthEnd } = monthRange(month);
+  const to = employees.reduce((last, e) => (e.period.to > last ? e.period.to : last), monthEnd);
+  const yearStart = leaveYearStart(month, rules.leaveYearStartMonth);
+  const nextYearStart = leaveYearStart(to.slice(0, 7), rules.leaveYearStartMonth);
+  const [holidays, marks, used, openings, nextOpenings, adjustments] = await Promise.all([
+    holidaysBetween(from, to),
     marksBetween(from, to, ids),
-    leaveUsedBefore(month, rules, employees),
-    leaveOpenings(leaveYearStart(month, rules.leaveYearStartMonth), ids),
+    leaveUsedBefore(rules, employees.map((e) => ({ id: e.id, joinDate: e.joinDate, exitDate: e.exitDate, from: e.period.from })), monthStarts),
+    leaveOpenings(yearStart, ids),
+    nextYearStart === yearStart ? null : leaveOpenings(nextYearStart, ids),
     opts.withSalary ? adjustmentsFor(month) : Promise.resolve(new Map<string, { additions: number; deductions: number; note: string | null }>()),
   ]);
   const marksBy = new Map<string, CalcMark[]>();
@@ -69,20 +72,31 @@ export async function computeSalaryLines(month: string, opts: { withSalary: bool
     marksBy.set(m.employeeId, list);
   }
   const today = todayIST();
-  const lines = employees.map((employee) =>
-    calcSalary({
+  const fromJoiningDay = monthStartIn(month, monthStarts) === "joining_day";
+  const lines = employees.map(({ period, ...employee }) => {
+    const line = calcSalary({
       month,
+      period: isCalendarMonth(month, period) ? null : period,
       employee,
       marks: marksBy.get(employee.id) ?? [],
       rules,
       holidays,
       leaveUsedBefore: used.get(employee.id),
       leaveOpening: openings.get(employee.id),
+      nextLeaveOpening: nextOpenings?.get(employee.id),
       adjustment: adjustments.get(employee.id) ?? null,
       today,
-    }),
-  );
+    });
+    if (fromJoiningDay && !employee.joinDate) line.warnings.push("No joining date is set for this person on the Employees page, so their month runs from the 1st.");
+    return line;
+  });
   return { lines: opts.withSalary ? lines : lines.map(withoutAmounts), rules };
+}
+
+/** Pay lost to loss-of-pay days, at the daily rate of the days they fall on. */
+function lopAmount(l: SalaryLine): number {
+  const lost = (days: number, baseDays: number) => (baseDays > 0 ? Math.min(l.monthlySalary, (l.monthlySalary * days) / baseDays) : 0);
+  return l.parts ? l.parts.reduce((sum, p) => sum + lost(p.lop, p.baseDays), 0) : lost(l.days.lop, l.baseDays);
 }
 
 export function salaryTotals(lines: SalaryLine[]): SalaryTotals {
@@ -95,7 +109,7 @@ export function salaryTotals(lines: SalaryLine[]): SalaryTotals {
     earned,
     lopDays: sum((l) => l.days.lop),
     // Pay lost to loss-of-pay days only; joining or leaving part-way through the month is not loss of pay.
-    lopAmount: sum((l) => (l.baseDays > 0 ? Math.min(l.monthlySalary, (l.monthlySalary * l.days.lop) / l.baseDays) : 0)),
+    lopAmount: sum(lopAmount),
     overtimeMinutes: sum((l) => l.overtimeMinutes),
     overtimePay: sum((l) => l.overtimePay),
     additions: sum((l) => l.additions),
@@ -105,23 +119,32 @@ export function salaryTotals(lines: SalaryLine[]): SalaryTotals {
   };
 }
 
-/** Sum of "salaries" expenses dated in the month, by employee. Read only. */
-async function bookedByEmployee(month: string, employeeIds: string[]): Promise<Map<string, number>> {
-  const ids = employeeIds.filter((id) => Types.ObjectId.isValid(id)).map((id) => new Types.ObjectId(id));
-  if (!ids.length) return new Map();
+/** Sum of "salaries" expenses dated in each person's month, by employee. Read only. */
+async function bookedByEmployee(lines: SalaryLine[]): Promise<Map<string, number>> {
+  const periods = new Map(lines.filter((l) => Types.ObjectId.isValid(l.employeeId)).map((l) => [l.employeeId, l.period ?? monthRange(l.month)]));
+  if (!periods.size) return new Map();
   await connectDB();
-  const { from } = monthRange(month);
-  const rows = await Expense.aggregate<{ _id: Types.ObjectId; total: number }>([
+  const all = [...periods.values()];
+  const from = all.map((p) => p.from).sort()[0];
+  const to = all.map((p) => p.to).sort().at(-1)!;
+  const rows = await Expense.aggregate<{ _id: { employee: Types.ObjectId; date: Date }; total: number }>([
     {
       $match: {
         category: "salaries",
-        employee: { $in: ids },
-        date: { $gte: fromDateInput(from), $lt: fromDateInput(`${addMonths(month, 1)}-01`) },
+        employee: { $in: [...periods.keys()].map((id) => new Types.ObjectId(id)) },
+        date: { $gte: fromDateInput(from), $lt: fromDateInput(shiftDate(to, 1)) },
       },
     },
-    { $group: { _id: "$employee", total: { $sum: "$amount" } } },
+    { $group: { _id: { employee: "$employee", date: "$date" }, total: { $sum: "$amount" } } },
   ]);
-  return new Map(rows.map((r) => [String(r._id), round2(r.total)]));
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    const id = String(r._id.employee);
+    const period = periods.get(id)!;
+    const date = toDateInput(r._id.date);
+    if (date >= period.from && date <= period.to) out.set(id, round2((out.get(id) ?? 0) + r.total));
+  }
+  return out;
 }
 
 async function userNames(ids: (Types.ObjectId | null | undefined)[]): Promise<Map<string, string>> {
@@ -151,7 +174,7 @@ export async function getSalaryMonth(month: string, opts: { withSalary: boolean 
   }
 
   const [booked, names] = await Promise.all([
-    opts.withSalary ? bookedByEmployee(month, lines.map((l) => l.employeeId)) : Promise.resolve(null),
+    opts.withSalary ? bookedByEmployee(lines) : Promise.resolve(null),
     run ? userNames([run.finalisedBy, run.reopenedBy]) : Promise.resolve(new Map<string, string>()),
   ]);
 
@@ -172,6 +195,7 @@ export async function getSalaryMonth(month: string, opts: { withSalary: boolean 
     rows,
     totals: salaryTotals(lines),
     finalised,
+    lastDay: lines.reduce((last, l) => (l.period && l.period.to > last ? l.period.to : last), monthRange(month).to),
     run: info,
     withSalary: opts.withSalary,
     bookedTotal: booked ? round2(rows.reduce((s, r) => s + (r.booked ?? 0), 0)) : null,

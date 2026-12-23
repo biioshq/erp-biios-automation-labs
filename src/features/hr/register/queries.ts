@@ -149,8 +149,11 @@ export async function getSheets(period: SheetPeriod, opts: { employeeIds?: strin
         block.month !== null &&
         locked.has(block.month) &&
         rows.every((r) => {
+          // Only the days they were employed: someone who joined this month has blank days before it.
           const own = salaryPeriod(block.month!, r.joinDate, monthStarts);
-          return r.from >= own.from && r.to <= own.to;
+          const from = r.joinDate && r.joinDate > r.from ? r.joinDate : r.from;
+          const to = r.exitDate && r.exitDate < r.to ? r.exitDate : r.to;
+          return from >= own.from && to <= own.to;
         }),
       days,
       workingDays: joining ? null : days.filter((d) => d.kind === "working").length,

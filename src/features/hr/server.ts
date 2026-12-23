@@ -7,8 +7,8 @@ import { AppError } from "@/server/errors";
 import { fromDateInput, toDateInput } from "@/lib/dates";
 import { DEFAULT_HR_RULES, type HrRules } from "./constants";
 import { hrRulesSchema, monthStartSchema } from "./schemas";
-import { addMonths, dayKind, daysInMonth, leaveUnits, leaveYearStart, type CalcEmployee, type CalcHoliday, type CalcMark, type LeaveOpeningDays, type SalaryPeriod } from "./salary/calc";
-import { countsIn, employedDays, lastDayOf, salaryMonthOf, salaryPeriod, shiftDate, type MonthStartChange } from "./salary/months";
+import { addMonths, dayKind, daysInMonth, leaveUnits, leaveYearStart, type CalcEmployee, type CalcHoliday, type CalcMark, type LeaveOpeningDays, type SalaryLine, type SalaryPeriod } from "./salary/calc";
+import { countsIn, lastDayOf, linePaidDays, paidDays, salaryMonthOf, salaryPeriod, shiftDate, type MonthStartChange } from "./salary/months";
 
 /**
  * Shared server reads and checks for HR. Every HR page and action goes through these, so the
@@ -326,18 +326,32 @@ export async function assertLaterLeaveOpen(days: PersonDay[]) {
 export type Employment = { joinDate: string | null; exitDate: string | null };
 
 /**
- * The finalised months whose paid days change for a person with these new dates. Counted from the first
- * month the salary month was switched on: before it every month runs from the 1st and keeps its lines.
+ * The finalised months these new dates change for a person, counted from the first month the salary
+ * month was switched on (before it every month runs from the 1st and keeps its lines):
+ * - `moved`: the days the month paid are no longer their days, or days of theirs move into it;
+ * - `missing`: the month was finalised without them, and still holds days of theirs.
+ * A month that pays exactly the days under the new dates is in neither, so a mistake can be put right.
  */
-export async function finalisedMonthsMoved(before: Employment | null, after: Employment): Promise<string[]> {
+export async function finalisedMonthsMoved(employeeId: string | null, before: Employment | null, after: Employment): Promise<{ moved: string[]; missing: string[] }> {
   const monthStarts = await getMonthStarts();
-  if (!monthStarts.length) return [];
-  const runs = await PayrollRun.find({ status: "finalised", month: { $gte: monthStarts[0].from } }, { month: 1 }).sort({ month: 1 }).lean();
-  const days = (month: string, e: Employment | null) => {
-    const d = e && employedDays(month, e, monthStarts);
-    return d ? `${d.from} ${d.to}` : "";
-  };
-  return runs.map((r) => r.month).filter((m) => days(m, before) !== days(m, after));
+  const out = { moved: [] as string[], missing: [] as string[] };
+  if (!monthStarts.length) return out;
+  const runs = await PayrollRun.find(
+    { status: "finalised", month: { $gte: monthStarts[0].from } },
+    { month: 1, lines: { $elemMatch: { employeeId: employeeId ?? "" } } },
+  )
+    .sort({ month: 1 })
+    .lean();
+  for (const { month, lines } of runs) {
+    const was = before ? paidDays(month, before, monthStarts) : "";
+    const now = paidDays(month, after, monthStarts);
+    const line = (lines as SalaryLine[] | undefined)?.[0];
+    const paid = line ? linePaidDays(line) : "";
+    if (now === was || now === paid) continue;
+    if (!line && (was || !before)) out.missing.push(month);
+    else out.moved.push(month);
+  }
+  return out;
 }
 
 /** Tells HR which finalised months do not hold all of a person's days, for a save that goes through. */
@@ -347,16 +361,18 @@ export const reopenNotice = (months: string[]) =>
 /**
  * Refuses a new joining or exit date that changes the paid days of a finalised month: its lines would no
  * longer match, and the open months would pay some days twice or not at all. Bringing someone back who
- * had left is never refused; it returns a notice that names the months to reopen instead.
+ * had left is never refused; it returns a notice that names the months to look at instead.
  */
-export async function assertEmploymentMayChange(before: Employment | null, after: Employment): Promise<string | null> {
-  const moved = await finalisedMonthsMoved(before, after);
-  if (!moved.length) return null;
+export async function assertEmploymentMayChange(employeeId: string, before: Employment | null, after: Employment): Promise<string | null> {
+  const { moved, missing } = await finalisedMonthsMoved(employeeId, before, after);
   const joining = before?.joinDate !== after.joinDate;
   // Unmarked days can count as paid, so months they were away must not simply be reopened.
   if (!before || (!joining && before.exitDate && !after.exitDate)) {
-    return `The salary for ${monthNames(moved)} is finalised without them. Reopen ${moved.length === 1 ? "it" : "one of those months"} on the Salary tab only if they worked here then.`;
+    const months = [...moved, ...missing].sort();
+    if (!months.length) return null;
+    return `The salary for ${monthNames(months)} is finalised without them. Reopen ${months.length === 1 ? "it" : "one of those months"} on the Salary tab only if they worked here then.`;
   }
+  if (!moved.length) return reopenNotice(missing);
   const which = joining ? "joining" : "exit";
   throw new AppError(
     `The salary for ${monthNames(moved)} is finalised, and this ${which} date changes the days it pays for this person. Reopen ${moved.length === 1 ? "that month" : "those months"} on the Salary tab first, then change the ${which} date.`,

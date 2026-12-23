@@ -16,6 +16,7 @@ import { addMonths, formatMinutes } from "@/features/hr/salary/calc";
 import { getSalaryMonth } from "@/features/hr/salary/queries";
 import { monthLabel, shortDay } from "@/features/hr/salary/types";
 import { HowItWorks } from "@/features/hr/salary/components/how-it-works";
+import { LeftOutAdjustments } from "@/features/hr/salary/components/left-out-adjustments";
 import { SalaryActions } from "@/features/hr/salary/components/salary-actions";
 import { SalaryTable } from "@/features/hr/salary/components/salary-table";
 
@@ -101,6 +102,8 @@ export default async function SalaryFromAttendancePage({ searchParams }: { searc
             : ""}
         </p>
       )}
+
+      {data.leftOut.length ? <LeftOutAdjustments month={month} items={data.leftOut} canRemove={canApprove} /> : null}
 
       {!withSalary ? (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

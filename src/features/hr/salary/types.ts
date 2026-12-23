@@ -33,6 +33,9 @@ export type SalaryRunInfo = {
   reopenedByName: string | null;
 };
 
+/** A bonus or deduction saved for a month in which the person has no days, so no salary includes it. */
+export type LeftOutAdjustment = { employeeId: string; name: string; additions: number; deductions: number };
+
 export type SalaryMonthData = {
   month: string;
   rules: HrRules;
@@ -45,6 +48,8 @@ export type SalaryMonthData = {
   run: SalaryRunInfo | null;
   /** True when amounts were loaded (the person holds "data.salaries"). */
   withSalary: boolean;
+  /** Bonuses and deductions no line includes; empty without amounts and for a finalised month. */
+  leftOut: LeftOutAdjustment[];
   /** Sum of `booked`, or null without amounts. */
   bookedTotal: number | null;
 };

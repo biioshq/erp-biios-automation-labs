@@ -10,7 +10,7 @@
  * over are part of that month, at that month's own daily rate (joined on the 12th, January is then
  * 1 to 11 January and 12 January to 11 February).
  */
-import { addMonths, daysInMonth, type SalaryPart, type SalaryPeriod } from "./calc";
+import { addMonths, daysInMonth, type SalaryLine, type SalaryPart, type SalaryPeriod } from "./calc";
 
 export const MONTH_STARTS = [
   { value: "first", label: "1st of the month", description: "Everyone's month runs from the 1st to the last day." },
@@ -94,6 +94,21 @@ export function employedDays(month: string, person: { joinDate: string | null; e
   const to = person.exitDate && person.exitDate < period.to ? person.exitDate : period.to;
   return from <= to ? { from, to } : null;
 }
+
+/** The days a month pays a person for, part by part, as text to compare: equal texts are paid alike. "" when there are none. */
+export function paidDays(month: string, person: { joinDate: string | null; exitDate: string | null }, changes: MonthStartChange[]): string {
+  const days = employedDays(month, person, changes);
+  return days ? daysText(salaryPeriod(month, person.joinDate, changes).parts, days) : "";
+}
+
+/** The same for a finalised line, from what is stored with it. */
+export function linePaidDays(line: Pick<SalaryLine, "month" | "period" | "parts" | "breakdown">): string {
+  const days = line.breakdown.filter((d) => d.status !== "not_employed").map((d) => d.date);
+  if (!days.length) return "";
+  return daysText(line.parts ?? [line.period ?? { from: `${line.month}-01`, to: lastDayOf(line.month) }], { from: days[0], to: days[days.length - 1] });
+}
+
+const daysText = (parts: { from: string; to: string }[], days: { from: string; to: string }) => [...parts, days].map((p) => `${p.from} ${p.to}`).join(", ");
 
 /** The period is simply the calendar month. */
 export function isCalendarMonth(month: string, period: Pick<SalaryPeriod, "from" | "to">): boolean {

@@ -35,15 +35,16 @@ export const saveAdjustment = defineAction(
     assertSeesSalaries(user);
     assertNotFuture(input.month);
     await assertMonthsOpen([input.month]);
-    const { people } = await salaryMonthPeople(input.month, { withSalary: false });
-    if (!people.some((e) => e.id === input.employeeId)) {
-      throw new AppError(`This person was not employed in ${monthLabel(input.month)}, or was deleted.`, "not_found");
-    }
     const employee = new Types.ObjectId(input.employeeId);
     const note = input.note?.trim() || "";
+    // Clearing comes first: it must also work for someone who no longer has days in the month.
     if (!input.additions && !input.deductions && !note) {
       await PayrollAdjustment.deleteOne({ employee, month: input.month });
       return { cleared: true };
+    }
+    const { people } = await salaryMonthPeople(input.month, { withSalary: false });
+    if (!people.some((e) => e.id === input.employeeId)) {
+      throw new AppError(`This person was not employed in ${monthLabel(input.month)}, or was deleted.`, "not_found");
     }
     const set = { additions: input.additions, deductions: input.deductions, updatedBy: new Types.ObjectId(user.id), ...(note ? { note } : {}) };
     await PayrollAdjustment.findOneAndUpdate(

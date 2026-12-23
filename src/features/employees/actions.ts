@@ -275,7 +275,7 @@ export const createEmployee = defineAction(
     });
     if (scheduleId) await Employee.updateOne({ _id: created._id }, { $set: { salaryRecurring: scheduleId } });
     if (fields.exitDate) await syncMemberships(created._id, null, fields.exitDate);
-    return { id: String(created._id), code, notice: reopenNotice(await finalisedMonthsMoved(null, employmentOf(fields))) };
+    return { id: String(created._id), code, notice: reopenNotice((await finalisedMonthsMoved(null, null, employmentOf(fields))).missing) };
   },
   { revalidate: REVALIDATE, message: "Employee added", permission: "finance.employees:create" },
 );
@@ -298,7 +298,7 @@ export const updateEmployee = defineAction(
 
     // Someone marked as exited without a date has no days here.
     const before = existing.status === "exited" && !existing.exitDate ? null : employmentOf(existing);
-    const notice = await assertEmploymentMayChange(before, employmentOf(fields));
+    const notice = await assertEmploymentMayChange(input.id, before, employmentOf(fields));
 
     const scheduleId = await syncSalarySchedule(existing, {
       name: input.name,

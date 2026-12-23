@@ -2,14 +2,14 @@ import "server-only";
 
 import { Types } from "mongoose";
 import { connectDB } from "@/server/db";
-import { Expense, PayrollAdjustment, PayrollRun, User } from "@/server/models";
+import { Employee, Expense, PayrollAdjustment, PayrollRun, User } from "@/server/models";
 import { fromDateInput, toDateInput } from "@/lib/dates";
 import { round2 } from "@/lib/format";
 import type { HrRules } from "../constants";
 import { holidaysBetween, leaveOpenings, leaveUsedBefore, marksBetween, monthRange, rulesForMonth, salaryMonthPeople, todayIST } from "../server";
 import { calcSalary, leaveYearStart, type CalcMark, type SalaryLine } from "./calc";
 import { isCalendarMonth, monthStartIn, shiftDate } from "./months";
-import type { SalaryMonthData, SalaryRow, SalaryRunInfo, SalaryTotals } from "./types";
+import type { LeftOutAdjustment, SalaryMonthData, SalaryRow, SalaryRunInfo, SalaryTotals } from "./types";
 
 /**
  * Reads for the salary page, its export and the finalise action. The page, the export and a
@@ -147,6 +147,21 @@ async function bookedByEmployee(lines: SalaryLine[]): Promise<Map<string, number
   return out;
 }
 
+/**
+ * Bonuses and deductions saved for the month for people who have no line in it, so they are in no
+ * salary: an exit date set later can leave someone without days in the month.
+ */
+async function adjustmentsLeftOut(month: string, lines: SalaryLine[]): Promise<LeftOutAdjustment[]> {
+  const withLine = new Set(lines.map((l) => l.employeeId));
+  const left = [...(await adjustmentsFor(month))].filter(([id, a]) => !withLine.has(id) && (a.additions || a.deductions));
+  if (!left.length) return [];
+  const people = await Employee.find({ _id: { $in: left.map(([id]) => new Types.ObjectId(id)) } }, { name: 1 }).lean();
+  const names = new Map(people.map((p) => [String(p._id), p.name]));
+  return left
+    .map(([employeeId, a]) => ({ employeeId, name: names.get(employeeId) ?? "A deleted person", additions: a.additions, deductions: a.deductions }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 async function userNames(ids: (Types.ObjectId | null | undefined)[]): Promise<Map<string, string>> {
   const list = ids.filter((id): id is Types.ObjectId => Boolean(id));
   if (!list.length) return new Map();
@@ -173,9 +188,10 @@ export async function getSalaryMonth(month: string, opts: { withSalary: boolean 
     ({ lines, rules } = await computeSalaryLines(month, opts));
   }
 
-  const [booked, names] = await Promise.all([
+  const [booked, names, leftOut] = await Promise.all([
     opts.withSalary ? bookedByEmployee(lines) : Promise.resolve(null),
     run ? userNames([run.finalisedBy, run.reopenedBy]) : Promise.resolve(new Map<string, string>()),
+    opts.withSalary && !finalised ? adjustmentsLeftOut(month, lines) : Promise.resolve([]),
   ]);
 
   const rows: SalaryRow[] = lines.map((l) => ({ ...l, booked: booked ? (booked.get(l.employeeId) ?? 0) : null }));
@@ -198,6 +214,7 @@ export async function getSalaryMonth(month: string, opts: { withSalary: boolean 
     lastDay: lines.reduce((last, l) => (l.period && l.period.to > last ? l.period.to : last), monthRange(month).to),
     run: info,
     withSalary: opts.withSalary,
+    leftOut,
     bookedTotal: booked ? round2(rows.reduce((s, r) => s + (r.booked ?? 0), 0)) : null,
   };
 }

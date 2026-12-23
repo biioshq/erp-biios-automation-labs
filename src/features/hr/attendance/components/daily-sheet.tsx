@@ -11,6 +11,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { DEPARTMENTS, labelOf, type Department } from "@/lib/constants";
@@ -161,10 +162,12 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
 
   const update = (row: DailyRow, change: (d: Draft) => Draft) => {
     setEdits((prev) => {
-      const current = prev[row.employeeId] ?? fromMark(row.mark);
-      const next = change(current);
+      const original = fromMark(row.mark);
+      const next = change(prev[row.employeeId] ?? original);
       const copy = { ...prev };
-      if (saveKey(next) === saveKey(fromMark(row.mark))) delete copy[row.employeeId];
+      // The notes are compared as typed: a space at the end saves the same, but dropping the draft
+      // would take the space away while the next word is being typed.
+      if (saveKey(next) === saveKey(original) && next.notes === original.notes) delete copy[row.employeeId];
       else copy[row.employeeId] = next;
       return copy;
     });
@@ -332,19 +335,20 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
             ))}
           </div>
 
-          {/* Wider screens: the sheet. It scrolls inside its own box when narrow. */}
+          {/* Wider screens: the sheet. Fixed columns, so a long leave type cannot squeeze Notes, which takes
+              the width that is left. It scrolls inside its own box when narrow. */}
           <div className="hidden min-w-0 overflow-hidden rounded-xl border bg-card shadow-card md:block">
-            <Table className="min-w-[1040px]">
+            <Table className="min-w-[1060px] table-fixed">
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-[220px]">Employee</TableHead>
-                  <TableHead className="w-[170px]">Status</TableHead>
-                  <TableHead className="w-[160px]">Leave type</TableHead>
-                  <TableHead className="w-[120px]">In time</TableHead>
-                  <TableHead className="w-[120px]">Out time</TableHead>
-                  <TableHead className="w-[110px]">Hours</TableHead>
+                  <TableHead className="w-[170px]">Employee</TableHead>
+                  <TableHead className="w-[140px]">Status</TableHead>
+                  <TableHead className="w-[148px]">Leave type</TableHead>
+                  <TableHead className="w-[136px]">In time</TableHead>
+                  <TableHead className="w-[136px]">Out time</TableHead>
+                  <TableHead className="w-[84px]">Hours</TableHead>
                   <TableHead>Notes</TableHead>
-                  <TableHead className="w-[84px] text-right">
+                  <TableHead className="w-[76px] text-right">
                     <span className="sr-only">Row actions</span>
                   </TableHead>
                 </TableRow>
@@ -354,31 +358,31 @@ export function DailySheetView({ sheet, canViewEmployees = false }: { sheet: Dai
                   <TableRow
                     key={v.row.employeeId}
                     data-changed={v.changed || undefined}
-                    className={cn("align-top", v.changed && "bg-brand/5 shadow-[inset_3px_0_0_var(--color-brand)] hover:bg-brand/8", v.error && "bg-danger/5 shadow-[inset_3px_0_0_var(--color-danger)]")}
+                    className={cn(v.changed && "bg-brand/5 shadow-[inset_3px_0_0_var(--color-brand)] hover:bg-brand/8", v.error && "bg-danger/5 shadow-[inset_3px_0_0_var(--color-danger)]")}
                   >
-                    <TableCell className="py-2.5">
+                    <TableCell className="py-2.5 align-top">
                       <EmployeeCell row={v.row} />
                     </TableCell>
-                    <TableCell className="py-2.5">
+                    <TableCell className="py-2.5 align-top whitespace-normal">
                       <StatusCell view={v} {...controls} />
                     </TableCell>
-                    <TableCell className="py-2.5">
+                    <TableCell className="py-2.5 align-top whitespace-normal">
                       <LeaveCell view={v} {...controls} />
                     </TableCell>
-                    <TableCell className="py-2.5">
+                    <TableCell className="py-2.5 align-top">
                       <TimeCell view={v} field="inTime" {...controls} />
                     </TableCell>
-                    <TableCell className="py-2.5">
+                    <TableCell className="py-2.5 align-top">
                       <TimeCell view={v} field="outTime" {...controls} />
                     </TableCell>
-                    <TableCell className="py-2.5">
+                    <TableCell className="py-2.5 align-top">
                       <HoursCell view={v} />
                     </TableCell>
-                    <TableCell className="py-2.5">
+                    <TableCell className="py-2.5 align-top whitespace-normal">
                       <NotesCell view={v} {...controls} />
                       {v.error ? <p className="mt-1 text-xs text-danger">{v.error}</p> : null}
                     </TableCell>
-                    <TableCell className="py-2.5">
+                    <TableCell className="py-2.5 align-top">
                       <RowActions view={v} {...controls} />
                     </TableCell>
                   </TableRow>
@@ -432,7 +436,7 @@ type Controls = {
 function EmployeeCell({ row }: { row: DailyRow }) {
   return (
     <div className="min-w-0">
-      <p className="truncate font-medium">{row.name}</p>
+      <p className="truncate font-medium" title={row.name}>{row.name}</p>
       <p className="truncate text-xs text-muted-foreground">
         <span className="font-mono text-[11px]">{row.code}</span>
         {row.designation ? ` · ${row.designation}` : ""}
@@ -470,12 +474,8 @@ function StatusCell({ view, future, offHint, pending, setStatus }: { view: RowVi
       </Select>
       {clearing ? (
         <StatusBadge tone="danger">Will be cleared</StatusBadge>
-      ) : !draft.status ? (
-        offHint ? (
-          <span className="text-xs text-muted-foreground">{offHint}</span>
-        ) : (
-          <AttendanceBadge status={null} />
-        )
+      ) : !draft.status && offHint ? (
+        <span className="text-xs text-muted-foreground">{offHint}</span>
       ) : null}
       {row.mark?.leaveBatch && draft.status === row.mark.status ? <span className="text-xs text-muted-foreground">From a leave record</span> : null}
     </div>
@@ -513,10 +513,10 @@ function LeaveCell({ view, rules, future, offHint, pending, update }: { view: Ro
         aria-label={halfDay ? `Leave for the other half day, ${row.name}` : `Leave type for ${row.name}`}
         aria-invalid={(draft.status === "leave" || (halfDay && future)) && !draft.leaveType ? true : undefined}
       >
-        <SelectValue placeholder="Pick leave type" />
+        <SelectValue placeholder="Pick type" />
       </SelectTrigger>
       <SelectContent>
-        {noLeaveOption ? <SelectItem value={NO_LEAVE}>No leave for the other half</SelectItem> : null}
+        {noLeaveOption ? <SelectItem value={NO_LEAVE}>No leave</SelectItem> : null}
         {leaveOptions(rules, draft.leaveType).map((o) => (
           <SelectItem key={o.value} value={o.value}>
             {o.label}
@@ -533,7 +533,7 @@ function TimeCell({ view, field, future, pending, setTime }: { view: RowView; fi
   const value = draft[field];
   const timesAllowed = !future && (draft.status === null || isTimed(draft.status));
   if (!editable || !timesAllowed) {
-    return value ? <span className="tabular text-sm">{value}</span> : <span className="sr-only">No {label.toLowerCase()}</span>;
+    return value ? <span className={cn("tabular flex items-center text-sm", editable && "md:min-h-8")}>{value}</span> : <span className="sr-only">No {label.toLowerCase()}</span>;
   }
   return (
     <Input
@@ -550,7 +550,7 @@ function TimeCell({ view, field, future, pending, setTime }: { view: RowView; fi
 
 function HoursCell({ view }: { view: RowView }) {
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className={cn("flex flex-wrap items-center gap-1.5", view.editable && "md:min-h-8")}>
       {view.worked ? <span className="tabular text-sm">{formatMinutes(view.worked)}</span> : <span className="sr-only">No hours</span>}
       {view.nightShift ? (
         <span className="inline-flex items-center gap-0.5 text-xs text-muted-foreground" title="Out time is on the next day">
@@ -565,18 +565,23 @@ function HoursCell({ view }: { view: RowView }) {
 function NotesCell({ view, pending, update }: { view: RowView } & Controls) {
   const { row, draft, editable } = view;
   if (!editable) return draft.notes ? <p className="text-sm text-pretty [overflow-wrap:anywhere]">{draft.notes}</p> : <span className="sr-only">No notes</span>;
+  // Wraps and grows with the text, so the whole note shows. A note stays one paragraph: no line breaks.
   return (
-    <Input
+    <Textarea
+      rows={1}
       value={draft.notes}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.preventDefault();
+      }}
       onChange={(e) => {
-        const notes = e.target.value;
+        const notes = e.target.value.replace(/[\r\n]+/g, " ");
         update(row, (d) => ({ ...d, notes }));
       }}
       maxLength={500}
       disabled={pending || !draft.status}
       placeholder={draft.status ? "Notes" : "Pick a status first"}
       aria-label={`Notes for ${row.name}`}
-      className="w-full min-w-0"
+      className="min-h-10 min-w-0 resize-none py-1.5 [overflow-wrap:anywhere] md:min-h-8 md:py-[5px]"
     />
   );
 }

@@ -435,6 +435,8 @@ export function DateField<T extends FieldValues>({
                   selected={selected}
                   defaultMonth={selected}
                   captionLayout="dropdown"
+                  // Left out, the calendar stops at the end of this year.
+                  endMonth={new Date(Math.max(new Date().getFullYear(), selected?.getFullYear() ?? 0) + 10, 11)}
                   onSelect={(d) => {
                     // The calendar hands back local midnight; keep the calendar day.
                     field.onChange(
